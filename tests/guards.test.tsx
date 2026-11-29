@@ -12,6 +12,7 @@ import * as viewMod from '../hooks/lib/view'
 import * as storeMod from '../hooks/lib/store'
 import * as toolsMod from '../hooks/lib/tools'
 import * as commandMod from '../hooks/lib/command'
+import * as threadMod from '../hooks/lib/thread'
 import * as paneMod from '../hooks/pane'
 
 const srcOf = (mod: Record<string, unknown>) =>
@@ -40,7 +41,7 @@ test('가: $.store.set/delete·nodesAtom은 store.ts 밖에 없다(register 내�
   // store.ts를 뺀 모든 모듈.
   const external = [
     register.toString(), regInternals, srcOf(opsMod), srcOf(sessMod), srcOf(viewMod),
-    srcOf(toolsMod), srcOf(commandMod), srcOf(paneMod),
+    srcOf(toolsMod), srcOf(commandMod), srcOf(paneMod), srcOf(threadMod),
   ].join('\n')
   expect(external.includes('linkCmd') || external.includes('setLink')).toBe(true) // command 본문이 실제로 잡혔다
   expect(external.includes('hiddenSet')).toBe(true) // pane 본문이 실제로 잡혔다
@@ -125,8 +126,8 @@ test('마: 이벤트별 세션 쓰기 테이블이 (c)와 일치(전 이벤트)'
   }
   const eq = (got: string[], want: string[]) => expect(got).toEqual([...want].sort())
 
-  // session.start(새 sid) → resetAll(turn·pointer·agentBind·runningTasks) + nodes(migrate/gc/loadTree) + 진단(reset·sstart)
-  eq(await writesOf(() => start($)), ['agentBind', 'nodes', 'pointer', 'runningTasks', 'store:diag', 'turn'])
+  // session.start(새 sid) → resetAll(turn·pointer·agentBind·runningTasks·ui) + nodes(migrate/gc/loadTree) + 진단(reset·sstart)
+  eq(await writesOf(() => start($)), ['agentBind', 'nodes', 'pointer', 'runningTasks', 'store:diag', 'turn', 'ui'])
 
   const x = await addId($, b.store, 'X')
   // 메인 turn.start → turn(replace) + nodes(loadTree) + 진단(start)

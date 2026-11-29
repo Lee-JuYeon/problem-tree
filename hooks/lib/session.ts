@@ -1,9 +1,9 @@
-// (a) SESSION — 세션 테이블 4개(turn/pointer/agentBind/runningTasks)의 유일한 창구(가드 라).
+// (a) SESSION — 세션 테이블 5개(turn/pointer/agentBind/runningTasks/ui)의 유일한 창구(가드 라).
 // atom은 비공개. 전부 `sid`를 들고 있어 /clear(세션 교체)를 첫 훅에서 가드한다.
 // 읽기는 readSession 하나, 쓰기는 이름 붙은 함수만.
 
 import { atom, read, update } from 'claude-code'
-import type { PtreeTurn, PtreePointer, PtreeAgentBind, PtreeRunningTasks, PtreeTask } from '../../types'
+import type { PtreeTurn, PtreePointer, PtreeAgentBind, PtreeRunningTasks, PtreeTask, PtreeUi } from '../../types'
 import { loadTree, diagPush } from './store'
 import type { SessionView } from './view'
 
@@ -18,6 +18,8 @@ const turnAtom = atom({ plugin: 'problem-tree', key: 'turn' } as const, EMPTY_TU
 const pointerAtom = atom({ plugin: 'problem-tree', key: 'pointer' } as const, EMPTY_POINTER)
 const agentBindAtom = atom({ plugin: 'problem-tree', key: 'agentBind' } as const, EMPTY_BIND)
 const tasksAtom = atom({ plugin: 'problem-tree', key: 'runningTasks' } as const, EMPTY_TASKS)
+const EMPTY_UI: PtreeUi = { sid: '', open: [], asked: [] }
+const uiAtom = atom({ plugin: 'problem-tree', key: 'ui' } as const, EMPTY_UI)
 
 // ---------- 읽기 ----------
 
@@ -46,6 +48,7 @@ async function resetAll($: Any, sid: string, now: number): Promise<void> {
   await update($, pointerAtom, () => ({ sid }))
   await update($, agentBindAtom, () => ({ sid, map: {} }))
   await update($, tasksAtom, () => ({ sid, map: {} }))
+  await update($, uiAtom, () => ({ sid, open: [], asked: [] }))
 }
 
 /**
@@ -119,4 +122,38 @@ export async function taskDrop($: Any, taskId: string): Promise<void> {
 /** classic.Stop 스냅샷: 통째 교체. */
 export async function tasksReplace($: Any, map: Record<string, PtreeTask>): Promise<void> {
   await update($, tasksAtom, (t: PtreeRunningTasks) => ({ sid: t.sid, map }))
+}
+
+// ---------- ui (패널 화면 상태: 펼침·커서·보낸 답글) ----------
+
+const blankUi = (sid: string): PtreeUi => ({ sid, open: [], asked: [] })
+const fixUi = (u: PtreeUi, sid: string): PtreeUi =>
+  u.sid === sid ? { ...u, open: u.open ?? [], asked: u.asked ?? [] } : blankUi(sid)
+
+/** 패널 화면 상태. 다른 세션의 잔재(또는 이 atom이 없던 옛 코드가 남긴 세션)면 빈 값. */
+export async function readUi($: Any): Promise<PtreeUi> {
+  const turn = (await read($, turnAtom)) as PtreeTurn
+  return fixUi((await read($, uiAtom)) as PtreeUi, turn.sid)
+}
+// ui 쓰기는 전부 여기로: 기준 sid = turn.sid. atom이 다른 세션 것이면 빈 값에서 시작한다
+// (핫리로드로 ui atom 없이 돌던 세션에서도 첫 조작부터 먹게 — resetAll을 안 거친 세션).
+async function uiWrite($: Any, fn: (u: PtreeUi) => PtreeUi): Promise<void> {
+  const sid = ((await read($, turnAtom)) as PtreeTurn).sid
+  await update($, uiAtom, (u: PtreeUi) => fn(fixUi(u, sid)))
+}
+/** Enter: 닫혀 있으면 열고 열려 있으면 닫는다. 그 줄이 커서(답글이 달릴 곳)가 된다. */
+export async function uiToggle($: Any, id: string): Promise<void> {
+  await uiWrite($, u => ({ ...u, cur: id, open: u.open.includes(id) ? u.open.filter(x => x !== id) : [...u.open, id] }))
+}
+/** 커서(포커스 링)가 그 줄로 옮겨 왔다. */
+export async function uiCursor($: Any, id: string): Promise<void> {
+  await uiWrite($, u => (u.cur === id ? u : { ...u, cur: id }))
+}
+/** 그 줄들을 펼친 상태로 만든다(새 답글이 보이게). */
+export async function uiOpen($: Any, ids: string[]): Promise<void> {
+  await uiWrite($, u => (ids.every(id => u.open.includes(id)) ? u : { ...u, open: [...new Set([...u.open, ...ids])] }))
+}
+/** 이 세션이 Claude에게 보낸 답글 id를 적는다 / 답이 붙었거나 포기한 id를 뺀다. */
+export async function uiAsked($: Any, add: string[], drop: string[] = []): Promise<void> {
+  await uiWrite($, u => ({ ...u, asked: [...new Set([...u.asked, ...add])].filter(id => !drop.includes(id)) }))
 }

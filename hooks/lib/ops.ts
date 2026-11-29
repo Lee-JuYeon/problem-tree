@@ -234,3 +234,47 @@ export async function list($: Any): Promise<string> {
   const now = await $.clock.now()
   return view.listText(nodes, now, view.hiddenSet(nodes, s.turn.cutoffAt), s)
 }
+
+// ---------- 문답 스레드 ----------
+
+/**
+ * 답글을 단다. target = 노드 id(노드에 바로) 또는 답글 id(그 답글 밑에). 그 노드 행 하나만 고쳐 쓴다.
+ * 반환 = 새 답글 id, 못 달았으면 error.
+ */
+export async function replyAdd(
+  $: Any,
+  args: { target: string; text: string; by: 'user' | 'claude'; onlyIfUnanswered?: boolean },
+): Promise<{ id?: string; error?: string }> {
+  const text = args.text.trim()
+  if (!text) return { error: '빈 답글' }
+  const parent = view.isReplyId(args.target) ? args.target : undefined
+  const nodeId = parent ? view.replyNodeId(parent) : args.target
+  let id: string | undefined
+  const r = await patchNode($, nodeId, (d, now) => {
+    if (d.status === 'removed') return `없는 노드: ${nodeId}`
+    const thread = d.thread ?? []
+    if (parent !== undefined) {
+      const p = thread.find(x => x.id === parent)
+      if (!p) return `없는 답글: ${parent}`
+      // Claude의 답은 사용자 답글 하나에 한 번만 단다(같은 답이 두 번 붙지 않게).
+      if (args.onlyIfUnanswered && (p.by !== 'user' || thread.some(x => x.parent === parent && x.by === 'claude')))
+        return `이미 답한 답글: ${parent}`
+    }
+    id = view.nextReplyId(d)
+    const cut = text.length > view.REPLY_MAX ? text.slice(0, view.REPLY_MAX) + '…' : text
+    thread.push(parent !== undefined ? { id, parent, by: args.by, text: cut, at: now } : { id, by: args.by, text: cut, at: now })
+    d.thread = thread
+    d.touchedAt = now
+  })
+  return r.error ? { error: r.error } : { id }
+}
+
+/** 사용자 답글들에 "Claude에게 보낸 시각"을 찍는다(다시 보낸 것이면 새 시각으로). */
+export async function replyAsked($: Any, ids: string[]): Promise<void> {
+  const byNode = new Map<string, string[]>()
+  for (const id of ids) byNode.set(view.replyNodeId(id), [...(byNode.get(view.replyNodeId(id)) ?? []), id])
+  for (const [nodeId, list] of byNode)
+    await patchNode($, nodeId, (d, now) => {
+      for (const r of d.thread ?? []) if (list.includes(r.id)) r.askedAt = now
+    })
+}

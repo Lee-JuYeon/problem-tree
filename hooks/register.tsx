@@ -7,8 +7,9 @@ import type { Register, Timer } from 'claude-code'
 import { readCache, loadTree, migrate, gc, diagPush, diagGc, adoptSiblings } from './lib/store'
 import {
   ensureSession, tasksReplace, ensureCutoff, turnStart, turnEnd, taskDrop,
-  readSession, bindAgent, taskProvisional,
+  readSession, bindAgent, taskProvisional, uiCursor,
 } from './lib/session'
+import { attachAnswers } from './lib/thread'
 import { TOOLS, runTool, type ToolName } from './lib/tools'
 import { ARGUMENT_HINT, runCommand } from './lib/command'
 import { PANE_OPEN, renderPane } from './pane'
@@ -21,8 +22,10 @@ let timer: Timer | undefined
 // stale 일수 갱신용 1시간 주기 타이머. 모듈 변수로 1개만 유지 — session.start마다 누적되지 않게.
 let staleTimer: Timer | undefined
 
-function ensureTimer($: any, s: view.SessionView) {
-  const on = s.turn.mainTurnId !== undefined || Object.keys(s.tasks.map).length > 0
+function ensureTimer($: any, s: view.SessionView, waiting: boolean) {
+  // 메인 턴이 돌거나, 백그라운드 작업이 있거나, 보낸 지 얼마 안 된 답 대기(도는 모래시계)가 있을 때만
+  // 주기적으로 다시 그린다. 오래된 답 대기는 멈춘 모래시계라 타이머를 켜지 않는다.
+  const on = s.turn.mainTurnId !== undefined || Object.keys(s.tasks.map).length > 0 || waiting
   if (on && !timer) timer = $.clock.every(view.FRAME_MS, () => void $.ui.invalidate('ui.render'))
   else if (!on && timer) {
     timer.cancel()
@@ -32,7 +35,7 @@ function ensureTimer($: any, s: view.SessionView) {
 
 async function afterWrite($: any) {
   const s = await readSession($)
-  ensureTimer($, s)
+  ensureTimer($, s, view.hasFreshWaiting((await readCache($)).nodes, await $.clock.now()))
 }
 
 // 백그라운드 작업(셸/워크플로/모니터) 결과의 task id를 잡아 provisional로 올린다.
@@ -150,6 +153,12 @@ export const register: Register = on => {
     } else {
       // 메인 턴 끝: turnId 확인 없이 turnEnd(현 동작 — 진단 로그 match로 어긋남을 기록한다).
       await turnEnd($)
+      // 패널에서 보낸 답글에 대한 답(`[답글id] 내용` 줄)이 답변에 있으면 그 답글 밑에 단다. 없으면 무동작.
+      try {
+        if (e.reason === 'answer' && typeof e.answer === 'string') await attachAnswers($, e.answer)
+      } catch {
+        /* 문답 반영 실패가 턴 끝 처리를 막지 않게 */
+      }
       await afterWrite($)
       void $.ui.invalidate('ui.render')
     }
@@ -235,6 +244,19 @@ export const register: Register = on => {
 
   // ---------- pane ----------
   on('ui.render', { component: 'Pane', requestId: 'problem-tree' }, ($, e) => renderPane($, e))
+  // 커서(포커스 링)가 놓인 노드·답글을 기억한다 = 답글이 달릴 곳. 입력칸으로 옮겨 가도 유지된다.
+  on('ui.focus', async ($, e, next) => {
+    try {
+      const el = e.element
+      if (e.component === 'Pane' && e.requestId === PANE_OPEN.id && el && (el.startsWith('n:') || el.startsWith('r:'))) {
+        await ensureSession($)
+        await uiCursor($, el.slice(2))
+      }
+    } catch {
+      /* 커서 기억 실패가 포커스 이동을 막지 않게 */
+    }
+    return next(e)
+  })
 }
 
 // 가드 26(가) 정적검사용(비런타임): register.tsx의 비export 헬퍼 소스를 테스트가 들여다볼 수 있게 노출한다.

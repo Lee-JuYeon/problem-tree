@@ -139,5 +139,12 @@ const ADD_ROOT = '추가 ID(계획만 ○, 루트) — focus는 그대로'
 const ADD_CHILD = '추가 ID(계획만 ○, 부모 PA) — focus는 그대로'
 const LIST_1 = 'AAAA [resolved] 루트 문제\nBBBB [paused 0d] 새이름 ←AAAA'
 const LIST_2 = 'AAAA [paused 0d] 사용자 문제\nBBBB [paused 0d] 둘째 ←AAAA 📝메모 한 줄'
-const PANE_PLANNED: string[] = ['○', '뿌리', '├─○', '가지1', '│ └─○', '손자', '└─○', '가지2', '○', '둘째뿌리']
-const PANE_MIXED: string[] = ['◆ 백그라운드 1 · 미지정', '○', '뿌리', '├─○', '가지1', '│ └─◆', '손자', '└─●', '가지2', '○', '둘째뿌리']
+// 줄마다 Text 셋: 맨 왼쪽 한 칸 버튼의 점 · 가지+표식(뒤 빈칸 = 커서 ▶️ 두 칸과 폭 맞춤) · 제목(앞 빈칸).
+const row = (mark: string, title: string): string[] => ['·', mark + ' ', ' ' + title]
+const PANE_PLANNED: string[] = [
+  ...row('○', '뿌리'), ...row('├─○', '가지1'), ...row('│ └─○', '손자'), ...row('└─○', '가지2'), ...row('○', '둘째뿌리'),
+]
+const PANE_MIXED: string[] = [
+  '◆ 백그라운드 1 · 미지정',
+  ...row('○', '뿌리'), ...row('├─○', '가지1'), ...row('│ └─◆', '손자'), ...row('└─●', '가지2'), ...row('○', '둘째뿌리'),
+]

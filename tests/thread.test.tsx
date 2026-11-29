@@ -1,0 +1,231 @@
+// 문답 스레드: 답글 저장(노드 행의 thread) · 답 대기 · Claude 답 붙이기 · 패널 표시 · GC 제외.
+import { expect, test } from 'claude-code/testing'
+import { boot, start, call, turnStart, nodeIds, nodeOf, mountPane } from './harness'
+import * as view from '../hooks/lib/view'
+import type { PtreeNode, PtreeReply } from '../types'
+
+const addId = async ($: any, store: any, title: string): Promise<string> => {
+  const before = new Set(nodeIds(store))
+  await call($, 'add_problem', { title })
+  return nodeIds(store).find(id => !before.has(id))!
+}
+const prompts = (on: any): string[] => {
+  const sent: string[] = []
+  on('prompt.submit', ((_: any, e: any) => {
+    sent.push(String(e.text))
+    return { text: String(e.text) }
+  }) as any)
+  return sent
+}
+const texts = async ($: any): Promise<string[]> => {
+  const ui = await mountPane($)
+  const found = await ui.findAll({ type: 'Text' })
+  await ui.unmount()
+  return found.map((t: any) => t.text ?? '')
+}
+
+test('T1: view — 답글 id·답 대기·답 뽑기(순수함수)', () => {
+  const n = { id: 'ab12', thread: [] } as unknown as PtreeNode
+  expect(view.nextReplyId(n)).toBe('ab12.1')
+  n.thread = [
+    { id: 'ab12.1', by: 'user', text: 'q1', at: 1 },
+    { id: 'ab12.2', parent: 'ab12.1', by: 'claude', text: 'a1', at: 2 },
+    { id: 'ab12.5', parent: 'ab12.2', by: 'user', text: 'q2', at: 3 },
+  ]
+  expect(view.nextReplyId(n)).toBe('ab12.6')
+  expect(view.waitingReplies(n).map(r => r.id)).toEqual(['ab12.5'])
+  expect(view.isReplyId('ab12.5')).toBe(true)
+  expect(view.isReplyId('ab12')).toBe(false)
+  expect(view.replyNodeId('n-1.12')).toBe('n-1')
+  // 줄 맨 앞의 [답글id]만 답으로 본다. 그 꼴이 없는 보통 답변은 빈 목록.
+  expect(view.parseAnswers('그냥 답변이다. [ab12.5] 는 줄 중간이라 아님')).toEqual([])
+  expect(view.parseAnswers('머리말\n[ab12.5] 첫 답\n이어지는 줄\n[n-1.2]   둘째 답')).toEqual([
+    { id: 'ab12.5', text: '첫 답\n이어지는 줄' },
+    { id: 'n-1.2', text: '둘째 답' },
+  ])
+  expect(view.parseAnswers('[1] 번호 목록은 답글 id가 아니다\n[ab12] 노드 id도 아니다')).toEqual([])
+})
+
+// 테스트의 $는 플러그인 함수에 넘길 수 없다(호스트 규칙). 그래서 사람이 하듯 패널로 몬다:
+// 그 줄의 버튼을 눌러(Enter) 커서를 두고, 맨 아래 입력칸에 써서 제출한다.
+const press = async ($: any, key: string) => {
+  const ui = await mountPane($)
+  await ui.press({ key } as any)
+  await ui.unmount()
+}
+const reply = async ($: any, text: string) => {
+  const ui = await mountPane($)
+  await ui.input({ key: 'reply', text, kind: 'submit' } as any)
+  await ui.unmount()
+}
+const done = ($: any, answer: string, agentId?: string) =>
+  ($ as any).turn.complete({ turnId: 't1', reason: 'answer', answer, durationMs: 0, isAborted: false, ...(agentId ? { agentId } : {}) })
+
+test('T2: 답글은 커서가 놓인 노드 행의 thread에만 쌓이고, 한 번 보낸 답글은 다시 안 나간다', async ($, on) => {
+  const { store } = boot(on)
+  const sent = prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  const b = await addId($, store, '문제B')
+  await reply($, '커서 없이 쓴 글') // 커서를 어디에도 안 뒀으면 무시
+  expect(nodeOf(store, a)?.thread).toBeUndefined()
+  expect(sent.length).toBe(0)
+
+  await press($, 'n:' + a)
+  await reply($, '   ') // 빈 글은 무시
+  await reply($, '  첫 물음  ')
+  const t = nodeOf(store, a)!.thread!
+  expect(t.map((r: PtreeReply) => [r.id, r.parent, r.by, r.text])).toEqual([[`${a}.1`, undefined, 'user', '첫 물음']])
+  expect(nodeOf(store, b)?.thread).toBeUndefined() // 다른 노드 행은 안 건드린다
+  expect(sent.length).toBe(1)
+  expect(sent[0]).toContain(`[${a}.1] 문제 "문제A"(${a}) 에 단 답글: 첫 물음`)
+  expect(typeof t[0]!.askedAt).toBe('number')
+
+  // 답글의 답글: 그 답글 줄에 커서를 두고 쓴다. 앞서 보낸 답글은 다시 나가지 않는다.
+  await press($, 'r:' + `${a}.1`)
+  await reply($, '이어서')
+  expect(nodeOf(store, a)!.thread!.map((r: PtreeReply) => [r.id, r.parent])).toEqual([[`${a}.1`, undefined], [`${a}.2`, `${a}.1`]])
+  expect(sent.length).toBe(2)
+  expect(sent[1]).toContain(`[${a}.2] 문제 "문제A"(${a}) › 사용자: "첫 물음" 에 단 답글: 이어서`)
+  expect(sent[1]!.includes(`[${a}.1]`)).toBe(false)
+})
+
+test('T3: 메인 턴 답변의 [답글id] 줄만 그 답글 밑에 붙는다(한 번만), 보통 턴·에이전트 턴은 무동작', async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  await reply($, '물음')
+  const nodeSets = () => store.sets.filter(x => x.key.startsWith('node:')).length
+  await turnStart($, 't1')
+  const before = nodeSets()
+  await done($, '아무 표식 없는 보통 답변')
+  expect(nodeSets()).toBe(before) // 보통 턴은 노드 쓰기 0
+  await done($, `[${a}.1] 에이전트의 답`, 'ag1')
+  expect(nodeOf(store, a)!.thread!.length).toBe(1) // 에이전트 턴의 답변은 안 붙는다
+  await done($, `[${a}.1] 답이다\n[zzzz.1] 없는 노드\n[${a}.7] 없는 답글`)
+  expect(nodeOf(store, a)!.thread!.map((r: PtreeReply) => [r.id, r.parent, r.by, r.text])).toEqual([
+    [`${a}.1`, undefined, 'user', '물음'],
+    [`${a}.2`, `${a}.1`, 'claude', '답이다'],
+  ])
+  expect(view.waitingReplies(nodeOf(store, a)!)).toEqual([])
+  await done($, `[${a}.1] 같은 답을 또`) // 이미 답한 답글엔 다시 안 붙는다
+  await done($, `[${a}.2] Claude 답글에 대한 Claude 답`) // 사용자 답글에만 붙는다
+  expect(nodeOf(store, a)!.thread!.length).toBe(2)
+})
+
+test('T4: 패널 — 답 대기 모래시계, 펼치면 스레드(👤/✨)와 커서, 맨 아래 입력칸, 다시 누르면 접힘', async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  expect((await texts($)).some(t => /[⌛⏳]/.test(t))).toBe(false)
+  await press($, 'n:' + a) // 펼침 + 커서
+  expect((await texts($)).some(t => t.includes(view.CURSOR))).toBe(true)
+  await reply($, '물음이다')
+  const opened = await texts($)
+  expect(opened.some(t => t.includes('👤'))).toBe(true)
+  expect(opened.some(t => t.includes('물음이다'))).toBe(true)
+  expect(opened.some(t => /[⌛⏳]/.test(t))).toBe(true) // 답 대기 모래시계
+
+  await done($, `[${a}.1] 답이다`)
+  const answered = await texts($)
+  expect(answered.some(t => t.includes('✨'))).toBe(true)
+  expect(answered.some(t => /[⌛⏳]/.test(t))).toBe(false) // 답이 달리면 사라진다
+
+  const ui = await mountPane($)
+  expect(await ui.find({ type: 'Input' } as any)).toBeDefined()
+  await ui.unmount()
+  await press($, 'n:' + a) // 다시 누르면 접힌다
+  expect((await texts($)).some(t => t.includes('물음이다'))).toBe(false)
+})
+
+test('T5: 문답이 달린 완료 노드는 30일 GC에서 빠진다', () => {
+  const day = view.DAY
+  const base = { status: 'resolved', createdAt: 0, touchedAt: 0, resolvedAt: 0, reopenCount: 0, history: [] }
+  const nodes = {
+    plain: { ...base, id: 'plain', title: 'p' },
+    talk: { ...base, id: 'talk', title: 't', thread: [{ id: 'talk.1', by: 'user', text: 'q', at: 0 }] },
+    kid: { ...base, id: 'kid', title: 'k', parent: 'talk' },
+  } as unknown as Record<string, PtreeNode>
+  expect([...view.gcIds(nodes, 31 * day)].sort()).toEqual(['plain']) // talk 단위(자식 kid 포함)는 남는다
+})
+
+test('T6: 답 꼴은 줄머리의 목록 기호·굵게·백틱·빈칸을 눈감아 준다', () => {
+  for (const head of ['[ab12.3] ', '  [ab12.3] ', '- [ab12.3] ', '* **[ab12.3]** ', '`[ab12.3]` ', '**[ab12.3]**: '])
+    expect(view.parseAnswers('머리말\n' + head + '답이다')).toEqual([{ id: 'ab12.3', text: '답이다' }])
+})
+
+test('T7: 이 세션이 보낸 답글의 답만 붙는다 — 보내지 않은 id가 줄머리에 있어도 무시', async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  await reply($, '물음')
+  await turnStart($, 't1')
+  // 다른 세션이 보낸(이 세션은 모르는) 답글 id 꼴의 줄: 붙지 않는다.
+  await done($, `[${a}.9] 엉뚱한 줄\n[zzzz.1] 다른 노드`)
+  expect(nodeOf(store, a)!.thread!.length).toBe(1)
+  await done($, `[${a}.1] 진짜 답`)
+  expect(nodeOf(store, a)!.thread!.map((r: PtreeReply) => r.text)).toEqual(['물음', '진짜 답'])
+  // 답을 받은 뒤에는 같은 id의 줄이 또 와도(인용 등) 더 붙지 않는다.
+  await done($, `[${a}.1] 인용된 줄`)
+  expect(nodeOf(store, a)!.thread!.length).toBe(2)
+})
+
+test('T8: 답이 안 온 답글은 10분 뒤 다음 제출 때 같이 다시 나간다(그 전엔 안 나가고, 저절로도 안 나간다)', async ($, on) => {
+  const b = boot(on)
+  const { store } = b
+  const sent = prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  await reply($, '첫 물음')
+  // 답 없이 끊긴 턴: 보낸 표시는 그대로이고 아무것도 다시 나가지 않는다.
+  await turnStart($, 't1')
+  await ($ as any).turn.complete({ turnId: 't1', reason: 'aborted', answer: '', durationMs: 0, isAborted: true })
+  expect(sent.length).toBe(1)
+  await b.clock.advance(60_000)
+  await reply($, '둘째 물음') // 10분 안: 첫 물음은 다시 안 나간다
+  expect(sent.length).toBe(2)
+  expect(sent[1]!.includes(`[${a}.1]`)).toBe(false)
+  await b.clock.advance(view.WAIT_ANIM_MS + 1)
+  await reply($, '셋째 물음') // 10분 뒤: 답 못 받은 앞의 둘이 같이 다시 나간다
+  expect(sent.length).toBe(3)
+  for (const k of [1, 2, 3]) expect(sent[2]).toContain(`[${a}.${k}]`)
+  // 다시 나간 것의 답도 붙는다.
+  await turnStart($, 't2')
+  await done($, `[${a}.1] 늦은 답`)
+  expect(nodeOf(store, a)!.thread!.some((r: PtreeReply) => r.by === 'claude' && r.parent === `${a}.1`)).toBe(true)
+})
+
+test('T9: 아주 긴 답글을 펼쳐도 위아래 줄이 그려진다(↑↓로 지나갈 수 있다)', async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const ids: string[] = []
+  for (let i = 0; i < 12; i++) ids.push(await addId($, store, '문제' + i))
+  const mid = ids[5]!
+  await press($, 'n:' + mid)
+  await reply($, '가'.repeat(900))
+  await press($, 'r:' + `${mid}.1`) // 긴 답글을 펼치고 커서를 그 위에
+  const ui = await mountPane($)
+  const keys = (await ui.findAll({ type: 'Button' } as any)).map((b: any) => b.key)
+  await ui.unmount()
+  const at = keys.indexOf('r:' + `${mid}.1`)
+  expect(at).toBeGreaterThan(0) // 그 답글 위에 줄이 있다(그 노드)
+  expect(keys[at - 1]).toBe('n:' + mid)
+  expect(at).toBeLessThan(keys.length - 1) // 그 답글 아래에도 줄이 있다(다음 노드)
+  expect(String(keys[at + 1]).startsWith('n:')).toBe(true)
+})
+
+test('T10: 오래된 답 대기는 멈춘 모래시계 — 주기적 다시 그리기 대상이 아니다', () => {
+  const now = 100 * 60_000
+  const mk = (askedAt?: number) =>
+    ({ a: { id: 'a', status: 'open', thread: [{ id: 'a.1', by: 'user', text: 'q', at: 0, ...(askedAt !== undefined ? { askedAt } : {}) }] } }) as unknown as Record<string, PtreeNode>
+  expect(view.hasFreshWaiting(mk(now - 60_000), now)).toBe(true)
+  expect(view.hasFreshWaiting(mk(now - view.WAIT_ANIM_MS - 1), now)).toBe(false)
+  expect(view.hasFreshWaiting(mk(undefined), now)).toBe(false)
+})

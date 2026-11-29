@@ -52,7 +52,7 @@ class StaticGuard(unittest.TestCase):
         self.assertEqual(self.offenders(r"\$\.(process|http)\b"), [])
 
     def test_session_atoms_only_in_session_ts(self):
-        self.assertEqual(self.offenders(r"\b(turnAtom|pointerAtom|agentBindAtom|tasksAtom)\b", allow=(SESSION,)), [])
+        self.assertEqual(self.offenders(r"\b(turnAtom|pointerAtom|agentBindAtom|tasksAtom|uiAtom)\b", allow=(SESSION,)), [])
 
     def test_hook_matchers_are_literals_in_register(self):
         # 호스트가 훅을 정적으로 읽는다: 매처에 상수·식을 쓰면 `tool=?`가 된다.
@@ -73,6 +73,8 @@ class HostScan(unittest.TestCase):
     # 이 플러그인이 `$`로 닿는 것 전부(권한 표면). 늘리려면 여기를 고치며 이유를 남긴다.
     ALLOWED = {
         "$.clock.every", "$.clock.now", "$.command.register", "$.env.get", "$.fs.list", "$.fs.read",
+        # $.prompt.submit: 패널에서 단 답글을 Claude에게 보내는 유일한 길(lib/thread.ts의 sendWaiting 하나).
+        "$.prompt.submit",
         "$.session.id", "$.session.root", "$.state.get", "$.state.set",
         "$.store.delete", "$.store.get", "$.store.keys", "$.store.set",
         "$.tool.register", "$.ui.invalidate", "$.ui.open", "$.ui.resolve", "$.ui.toast",

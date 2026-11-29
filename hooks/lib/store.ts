@@ -17,7 +17,7 @@
 //   store 파일이 따로라, 병합 규칙 없는 영구 키는 식별자가 바뀔 때 고아가 되거나 되살아난다.
 
 import { atom, read, update } from 'claude-code'
-import type { PtreeNode, PtreeNodesCache, PtreeDiag } from '../../types'
+import type { PtreeNode, PtreeNodesCache, PtreeDiag, PtreeReply } from '../../types'
 import { DAY, gcIds } from './view'
 
 const EMPTY_CACHE: PtreeNodesCache = { tree: '', nodes: {}, syncedAt: 0 }
@@ -385,6 +385,22 @@ export function mergeRows(cur: PtreeNode, inc: PtreeNode): PtreeNode {
     if (st[f] !== undefined) (out as any)[f] = st[f]
     else delete out[f]
   }
+  // 문답은 답글 단위로 합친다(지우지 않는 기록). 순서에 상관없이 같은 답이 나오게: 같은 id가 서로 다르면
+  // 내용 글자순으로 큰 쪽, askedAt은 둘 중 이른 쪽(한쪽만 "보냄"을 알아도 다시 보내지 않게).
+  const byId = new Map<string, PtreeReply>()
+  for (const r of [...(cur.thread ?? []), ...(inc.thread ?? [])]) {
+    const p = byId.get(r.id)
+    if (!p) {
+      byId.set(r.id, r)
+      continue
+    }
+    const k = (x: PtreeReply) => JSON.stringify({ ...x, askedAt: undefined })
+    const w = k(r) > k(p) ? r : p
+    const asked = Math.min(p.askedAt ?? Infinity, r.askedAt ?? Infinity)
+    byId.set(r.id, Number.isFinite(asked) ? { ...w, askedAt: asked } : w)
+  }
+  if (byId.size > 0) out.thread = [...byId.values()].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+  else delete out.thread
   out.modAt = Math.max(rowVersion(cur), rowVersion(inc))
   return out
 }

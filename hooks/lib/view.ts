@@ -1,7 +1,7 @@
 // (a) VIEW — 순수함수만. `$` 없음(가드 다). 노드 맵과 세션 스냅샷을 받아
 // 참조해석·숨김·레이아웃·불(마커)·목록·검증·id발급을 계산한다. 쓰기는 하지 않는다.
 
-import type { PtreeNode } from '../../types'
+import type { PtreeNode, PtreeReply } from '../../types'
 
 export const TITLE_MAX = 16
 export const DAY = 86_400_000
@@ -122,7 +122,9 @@ export function gcIds(nodes: Nodes, now: number): Set<string> {
   const cutoff = now - GC_DAYS * DAY
   const del = new Set<string>()
   for (const n of Object.values(nodes)) if (n.status === 'removed' && (n.removedAt ?? 0) < cutoff) del.add(n.id)
-  for (const u of doneUnits(nodes)) if (u.doneAt < cutoff) for (const m of u.members) del.add(m)
+  // 문답 스레드가 달린 노드가 하나라도 든 완료 단위는 지우지 않는다(문답 기록은 영구 보관).
+  for (const u of doneUnits(nodes))
+    if (u.doneAt < cutoff && !u.members.some(m => (nodes[m]?.thread?.length ?? 0) > 0)) for (const m of u.members) del.add(m)
   return del
 }
 
@@ -286,3 +288,74 @@ export function newId(exists: (id: string) => boolean, rand: () => number = defa
 }
 
 export const tooLong = (s: string) => s.length > TITLE_MAX
+
+// ---------- 문답 스레드 ----------
+
+export const REPLY_MAX = 4000
+/** 답 대기 표시(모래시계) 프레임 */
+export const SAND_FRAMES = ['⌛', '⏳', '⌛'] as const
+/** 커서가 놓인 줄의 표식(두 칸). 평소 표식은 뒤에 빈칸을 하나 붙여 폭을 맞춘다. */
+export const CURSOR = '\u25B6\uFE0F'
+
+/** 답글 id 꼴(`<노드id>.<순번>`)인가 */
+export const isReplyId = (id: string): boolean => /\.\d+$/.test(id)
+/** 답글 id → 그 답글이 속한 노드 id */
+export const replyNodeId = (replyId: string): string => replyId.slice(0, replyId.lastIndexOf('.'))
+
+/** 그 노드에 새로 달 답글의 id(지금까지의 최대 순번 + 1) */
+export function nextReplyId(n: PtreeNode): string {
+  let max = 0
+  for (const r of n.thread ?? []) max = Math.max(max, Number(r.id.slice(r.id.lastIndexOf('.') + 1)) || 0)
+  return `${n.id}.${max + 1}`
+}
+
+/** 답 대기 = 사용자가 단 답글 중 Claude가 단 자식 답글이 없는 것 */
+export function waitingReplies(n: PtreeNode): PtreeReply[] {
+  const t = n.thread ?? []
+  return t.filter(r => r.by === 'user' && !t.some(c => c.parent === r.id && c.by === 'claude'))
+}
+
+/** 답을 기다리며 모래시계를 돌리는 시간. 그 뒤로는 멈춘 모래시계로 남는다(영영 안 오는 답 때문에 계속 다시 그리지 않게). */
+export const WAIT_ANIM_MS = 10 * 60_000
+/** 그 답글의 모래시계가 지금 돌아야 하나(보낸 지 얼마 안 됨) */
+export const isFreshWait = (r: PtreeReply, now: number): boolean => r.askedAt !== undefined && now - r.askedAt < WAIT_ANIM_MS
+/** 주기적 다시 그리기가 필요한가: 보낸 지 얼마 안 된 답 대기가 하나라도 있나 */
+export const hasFreshWaiting = (nodes: Nodes, now: number): boolean =>
+  Object.values(nodes).some(n => n.status !== 'removed' && waitingReplies(n).some(r => isFreshWait(r, now)))
+
+/** Claude의 답변에서 줄 맨 앞 `[답글id] 내용` 꼴을 뽑는다. 그 꼴이 없으면 빈 목록(보통 턴은 건드리지 않는다). */
+export function parseAnswers(answer: string): { id: string; text: string }[] {
+  // 줄머리의 빈칸·목록 기호(- *)·굵게(**)·백틱은 눈감아 준다: `- **[ab12.3]** 답`도 답으로 본다.
+  const parts = answer.split(/^[ \t]*(?:[-*][ \t]+)?(?:\*\*|`)?\[([A-Za-z0-9_-]+\.\d+)\](?:\*\*|`)?[ \t:]*/m)
+  const out: { id: string; text: string }[] = []
+  for (let i = 1; i + 1 < parts.length; i += 2) {
+    const id = parts[i] ?? ''
+    const text = (parts[i + 1] ?? '').trim()
+    if (id && text) out.push({ id, text })
+  }
+  return out
+}
+
+/** 화면 칸 수(한글·이모지 등은 2칸으로 센다) */
+export function cells(text: string): number {
+  let w = 0
+  for (const ch of text) w += (ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1
+  return w
+}
+/** 그 폭에서 차지하는 줄 수(어림) */
+export const linesAt = (text: string, width: number): number => Math.max(1, Math.ceil(cells(text) / Math.max(8, width)))
+
+/** 그 칸 수 안에 들어가게 자른다(넘치면 끝에 …). 줄바꿈은 빈칸으로 편다. */
+export function clip(text: string, maxCells: number): string {
+  const flat = text.replace(/\s*\n\s*/g, ' ')
+  if (cells(flat) <= maxCells) return flat
+  let out = ''
+  let w = 0
+  for (const ch of flat) {
+    const c = (ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1
+    if (w + c > maxCells - 1) break
+    out += ch
+    w += c
+  }
+  return out + '…'
+}

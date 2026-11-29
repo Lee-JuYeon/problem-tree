@@ -12,6 +12,19 @@ export type PtreeHistory = {
   ref?: string
 }
 
+/**
+ * 문답 스레드의 답글 1개. id = `<노드id>.<순번>`(트리 안에서 유일). parent = 이 답글이 달린 다른 답글의 id,
+ * 없으면 노드에 바로 달린 것. askedAt = 사용자 답글을 Claude에게 보낸 시각(한 번 보낸 것은 다시 안 보낸다).
+ */
+export type PtreeReply = {
+  id: string
+  parent?: string
+  by: 'user' | 'claude'
+  text: string
+  at: number
+  askedAt?: number
+}
+
 export type PtreeNode = {
   id: string
   title: string
@@ -30,6 +43,11 @@ export type PtreeNode = {
   modAt?: number
   note?: string
   history: PtreeHistory[]
+  /**
+   * 이 노드에 달린 문답 스레드(패널에서 노드를 펼치면 보인다). 답글도, 답글의 답글도 여기 한 줄씩이다.
+   * 지우지 않는다: 스레드가 있는 노드는 30일 GC에서 빠진다(view.gcIds).
+   */
+  thread?: PtreeReply[]
 }
 
 /** 영속 store를 복제해 세션에 들고 있는 읽기 캐시(소유: store.ts). */
@@ -46,6 +64,11 @@ export type PtreeAgentBind = { sid: string; map: Record<string, string> }
 export type PtreeTaskSource = 'snapshot' | 'provisional'
 export type PtreeTask = { type: string; node?: string; source: PtreeTaskSource }
 export type PtreeRunningTasks = { sid: string; map: Record<string, PtreeTask> }
+/**
+ * 패널 화면 상태(휘발): open = 펼친 노드·답글 id, cur = 커서가 마지막으로 놓인 노드·답글 id(답글이 달릴 곳),
+ * asked = 이 세션이 Claude에게 보내고 답을 기다리는 답글 id(이 목록에 있는 id의 답만 받아 붙인다).
+ */
+export type PtreeUi = { sid: string; open: string[]; cur?: string; asked: string[] }
 
 /**
  * 진단 로그 1건(store 키 `diag:<sessionId>`, 최근 50건). before/after = 그 훅이 쓰기 전/후의 turn.mainTurnId.
@@ -72,6 +95,7 @@ declare module 'claude-code' {
       pointer: PtreePointer
       agentBind: PtreeAgentBind
       runningTasks: PtreeRunningTasks
+      ui: PtreeUi
     }
   }
 
