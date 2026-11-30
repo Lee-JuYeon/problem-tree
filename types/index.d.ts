@@ -15,11 +15,13 @@ export type PtreeHistory = {
 /**
  * 문답 스레드의 답글 1개. id = `<노드id>.<순번>`(트리 안에서 유일). parent = 이 답글이 달린 다른 답글의 id,
  * 없으면 노드에 바로 달린 것. askedAt = 사용자 답글을 Claude에게 보낸 시각(한 번 보낸 것은 다시 안 보낸다).
+ * title = 트리의 답글 줄에 보일 15자 안팎의 한 줄 요약(없으면 글 앞머리를 잘라 보인다). text = 전문.
  */
 export type PtreeReply = {
   id: string
   parent?: string
   by: 'user' | 'claude'
+  title?: string
   text: string
   at: number
   askedAt?: number

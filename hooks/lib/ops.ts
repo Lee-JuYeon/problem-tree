@@ -243,7 +243,7 @@ export async function list($: Any): Promise<string> {
  */
 export async function replyAdd(
   $: Any,
-  args: { target: string; text: string; by: 'user' | 'claude'; onlyIfUnanswered?: boolean },
+  args: { target: string; text: string; by: 'user' | 'claude'; onlyIfUnanswered?: boolean; title?: string; targetTitle?: string },
 ): Promise<{ id?: string; error?: string }> {
   const text = args.text.trim()
   if (!text) return { error: '빈 답글' }
@@ -262,7 +262,11 @@ export async function replyAdd(
     }
     id = view.nextReplyId(d)
     const cut = text.length > view.REPLY_MAX ? text.slice(0, view.REPLY_MAX) + '…' : text
-    thread.push(parent !== undefined ? { id, parent, by: args.by, text: cut, at: now } : { id, by: args.by, text: cut, at: now })
+    const title = args.title?.trim()
+    thread.push({ id, ...(parent !== undefined ? { parent } : {}), by: args.by, ...(title ? { title } : {}), text: cut, at: now })
+    // 답을 달면서, 그 답이 달리는 답글(사용자의 글)에도 요약 제목을 붙여 준다.
+    const tt = args.targetTitle?.trim()
+    if (tt && parent !== undefined) for (const x of thread) if (x.id === parent && x.title === undefined) x.title = tt
     d.thread = thread
     d.touchedAt = now
   })

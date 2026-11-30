@@ -488,3 +488,27 @@ export function wrapText(text: string, width: number): string[] {
   while (out.length > 0 && out[out.length - 1] === '') out.pop()
   return out.length > 0 ? out : ['']
 }
+
+/** 답글 줄 요약의 글자 수 상한(노드 제목과 같은 감각) */
+export const REPLY_TITLE_MAX = 15
+/** 그 글자 수 안으로 자른다(넘치면 끝에 …) */
+export const shortTitle = (text: string): string => {
+  const chars = [...text.trim()]
+  return chars.length > REPLY_TITLE_MAX ? chars.slice(0, REPLY_TITLE_MAX).join('') + '…' : chars.join('')
+}
+/** 트리의 답글 줄에 보일 글: 요약 제목이 있으면 그것, 없으면 글 앞머리. 어느 쪽이든 15자 안으로. */
+export const replyLabel = (r: PtreeReply): string => shortTitle(r.title ?? summaryOf(r.text))
+
+/**
+ * Claude의 답 한 덩어리를 (내 답글의 요약 / 답의 요약 / 본문)으로 가른다.
+ * 첫 줄이 `질문 요약 / 답 요약` 꼴이면 둘로, 아니면 첫 줄 전체가 답의 요약이다. 본문이 없으면 첫 줄이 본문을 겸한다.
+ */
+export function splitAnswer(text: string): { askTitle?: string; title: string; body: string } {
+  const lines = text.replace(/\r/g, '').split('\n')
+  const first = plain(lines[0] ?? '').trim()
+  const rest = lines.slice(1).join('\n').trim()
+  const cut = first.indexOf(' / ')
+  const askTitle = cut > 0 ? first.slice(0, cut).trim() : undefined
+  const title = (cut > 0 ? first.slice(cut + 3) : first).trim()
+  return { ...(askTitle ? { askTitle } : {}), title: title || first, body: rest !== '' ? rest : title || first }
+}

@@ -57,7 +57,8 @@ export async function sendWaiting($: Any): Promise<number> {
       text:
         `문제트리 패널에서 사용자가 답글 ${ids.length}개를 달았습니다. 각각에 답해 주세요. ` +
         '답마다 줄 맨 앞에 대괄호로 그 답글의 id를 붙이세요(예: [ab12.3] 답 내용). 그 밖의 글은 붙이지 마세요. ' +
-        '답의 첫 줄은 그 답을 한눈에 알 수 있는 20자 안팎의 한 줄 요약으로 쓰고(트리에는 이 한 줄만 보입니다), ' +
+        '답의 첫 줄은 `사용자 답글의 요약 / 내 답의 요약` 꼴로 쓰세요(예: [ab12.3] 입력칸 글 사라짐 / 원인 찾아 고침). ' +
+        '두 요약은 각각 15자 이내의 간단명료한 제목이어야 합니다 — 트리에는 이 요약만 한 줄로 보입니다. ' +
         '그 다음 줄부터 본문을 쓰세요. 본문은 좁은 패널에서 읽으니 한 덩어리로 잇지 말고 줄을 바꿔 번호나 글머리표로 나누세요.\n\n' +
         lines.join('\n'),
     }),
@@ -101,7 +102,10 @@ export async function attachAnswers($: Any, answer: string): Promise<number> {
   const settled: string[] = []
   let last: string | undefined
   for (const g of got) {
-    const r = await replyAdd($, { target: g.id, text: g.text, by: 'claude', onlyIfUnanswered: true })
+    const a = view.splitAnswer(g.text)
+    const r = await replyAdd($, {
+      target: g.id, text: a.body, by: 'claude', onlyIfUnanswered: true, title: a.title, targetTitle: a.askTitle,
+    })
     settled.push(g.id)
     if (r.id !== undefined) {
       n++

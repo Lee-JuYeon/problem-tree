@@ -116,7 +116,7 @@ test('T3: 메인 턴 답변의 [답글id] 줄만 그 답글 밑에 붙는다(한
   expect(nodeOf(store, a)!.thread!.length).toBe(2)
 })
 
-test('T4: 패널 — 답 대기 모래시계, 펼치면 스레드(👤/✨)와 커서, 맨 아래 입력칸, 다시 누르면 접힘', async ($, on) => {
+test('T4: 패널 — 답 대기 모래시계, 펼치면 스레드(💬)와 커서, 맨 아래 입력칸, 다시 누르면 접힘', async ($, on) => {
   const { store } = boot(on)
   prompts(on)
   await start($)
@@ -126,13 +126,13 @@ test('T4: 패널 — 답 대기 모래시계, 펼치면 스레드(👤/✨)와 �
   expect((await texts($)).some(t => t.includes(view.CURSOR))).toBe(true)
   await reply($, '물음이다')
   const opened = await texts($)
-  expect(opened.some(t => t.includes('👤'))).toBe(true)
+  expect(opened.some(t => t.includes('💬') || t.includes(view.CURSOR))).toBe(true)
   expect(opened.some(t => t.includes('물음이다'))).toBe(true)
   expect(opened.some(t => /[⌛⏳]/.test(t))).toBe(true) // 답 대기 모래시계
 
   await done($, `[${a}.1] 답이다`)
   const answered = await texts($)
-  expect(answered.some(t => t.includes('✨'))).toBe(true)
+  expect(answered.some(t => t.includes('답이다'))).toBe(true)
   expect(answered.some(t => /[⌛⏳]/.test(t))).toBe(false) // 답이 달리면 사라진다
 
   const ui = await mountPane($)
@@ -287,7 +287,8 @@ test('T13: 패널에서 답글을 달면 그 노드가 작업 대상(포인터)�
   await done($, `[${a}.1] **요약** 한 줄\n1. 첫째 항목\n- \`둘째\` 항목`)
   // 새로 달린 답은 누르지 않아도 펼쳐져 있고 커서가 그 위에 있다.
   const shown = await texts($)
-  for (const line of ['요약 한 줄', '1. 첫째 항목', '• 둘째 항목']) expect(shown).toContain(line) // 꾸밈 기호는 걷어 낸다
+  expect(shown).toContain(' 요약 한 줄') // 첫 줄은 트리의 요약 줄이 된다(꾸밈 기호는 걷어 낸다)
+  for (const line of ['1. 첫째 항목', '• 둘째 항목']) expect(shown).toContain(line) // 본문은 상세 보기에
 })
 
 test('T14: 작업 중인 노드는 커서가 놓여도 반짝이는 표식을 유지한다(▶️로 덮지 않는다)', async ($, on) => {
@@ -326,8 +327,8 @@ test('T16: 답글은 트리에 한 줄 요약으로만 보이고, 그 줄에서 
   await done($, `[${a}.1] 한 줄 요약\n${body}`)
   // 새 답은 상세 보기에 바로 펼쳐진다: 트리에는 요약 한 줄, 상세에는 본문.
   let shown = await texts($)
-  expect(shown).toContain('한 줄 요약')
-  expect(shown.some(t => t.includes('✨ Claude의 답') && t.includes('1/'))).toBe(true)
+  expect(shown).toContain(' 한 줄 요약')
+  expect(shown.some(t => t.includes('💬 Claude의 답') && t.includes('1/'))).toBe(true)
   expect(shown).toContain('1. 본문 1째 줄')
   expect(shown).not.toContain('40. 본문 40째 줄') // 한 쪽에 다 안 들어간다
   // 입력칸과 트리는 그대로 있다.
@@ -343,14 +344,14 @@ test('T16: 답글은 트리에 한 줄 요약으로만 보이고, 그 줄에서 
     await press($, 'r:' + `${a}.2`)
     shown = await texts($)
     if (shown.includes('40. 본문 40째 줄')) sawLast = true
-    if (!shown.some(t => t.includes('✨ Claude의 답'))) break
+    if (!shown.some(t => t.includes('💬 Claude의 답'))) break
   }
   expect(sawLast).toBe(true)
-  expect(shown.some(t => t.includes('✨ Claude의 답'))).toBe(false) // 닫혔다
-  expect(shown).toContain('한 줄 요약') // 트리의 요약 줄은 남는다
+  expect(shown.some(t => t.includes('💬 Claude의 답'))).toBe(false) // 닫혔다
+  expect(shown).toContain(' 한 줄 요약') // 트리의 요약 줄은 남는다
   // 내 답글 줄에서 Enter: 내 글이 펼쳐진다.
   await press($, 'r:' + `${a}.1`)
-  expect((await texts($)).some(t => t.includes('👤 내 답글'))).toBe(true)
+  expect((await texts($)).some(t => t.includes('💬 내 답글'))).toBe(true)
 })
 
 test('T17: 상세 보기를 펼친 채로도 긴 트리를 위아래로 끝까지 지나갈 수 있다', async ($, on) => {
@@ -366,7 +367,7 @@ test('T17: 상세 보기를 펼친 채로도 긴 트리를 위아래로 끝까�
   await press($, 'n:' + ids[3]!)
   await reply($, '가'.repeat(600))
   await press($, 'r:' + `${ids[3]}.1`) // 긴 답글을 상세 보기에
-  expect((await texts($)).some(t => t.includes('👤 내 답글'))).toBe(true)
+  expect((await texts($)).some(t => t.includes('💬 내 답글'))).toBe(true)
   // 줄 순서: 노드 0~3, 그 답글, 노드 4~24. 커서를 어느 노드에 두든 바로 위·아래 줄의 버튼이 그려져 있어야 한다.
   const order = ['n:' + ids[0], 'n:' + ids[1], 'n:' + ids[2], 'n:' + ids[3], 'r:' + `${ids[3]}.1`, ...ids.slice(4).map(x => 'n:' + x)]
   // 커서는 지금 답글 줄(4번째)에 있다. 사람이 ↑↓로 가듯 이웃 줄로만 옮긴다: 끝까지 내려갔다가 맨 위까지 올라온다.
@@ -382,4 +383,51 @@ test('T17: 상세 보기를 펼친 채로도 긴 트리를 위아래로 끝까�
     if (at > 0) expect(keys, `${key} 위`).toContain(order[at - 1])
     if (at + 1 < order.length) expect(keys, `${key} 아래`).toContain(order[at + 1])
   }
+})
+
+test('T18: 답글 줄은 노드와 같은 가지 선으로 그린다 — 답글의 답글은 그 가지 밑에, 하위 노드가 있으면 가지가 이어진다', async ($, on) => {
+  const bt = boot(on)
+  const { store } = bt
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await bt.clock.advance(1000)
+  await call($, 'add_problem', { title: '하위노드', parentId: a })
+  await press($, 'n:' + a)
+  await reply($, '첫 물음')
+  await turnStart($, 't1')
+  await done($, `[${a}.1] 답 요약\n본문`)
+  // 커서는 새 답(a.2)에 있다 → 그 줄의 표식은 ▶️, 나머지 답글은 💬.
+  const shown = await texts($)
+  const at = shown.indexOf('├─') // 첫 물음: 뒤에 하위 노드가 이어지므로 ├─
+  expect(at).toBeGreaterThan(-1)
+  expect(shown[at + 1]).toBe('💬')
+  expect(shown[at + 2]).toBe(' 첫 물음')
+  expect(shown).toContain('│ └─') // 그 답글의 답글: 한 단 안쪽, 마지막이라 └─
+  expect(shown).toContain(' 답 요약')
+  expect(shown.some(t => t === '└─○ ')).toBe(true) // 하위 노드가 가지를 닫는다
+})
+
+test('T19: 답의 첫 줄 `질문 요약 / 답 요약`이 두 답글 줄의 제목이 되고, 제목이 없으면 글 앞 15자를 쓴다', async ($, on) => {
+  expect(view.splitAnswer('질문 요약 / 답 요약\n본문 1\n본문 2')).toEqual({ askTitle: '질문 요약', title: '답 요약', body: '본문 1\n본문 2' })
+  expect(view.splitAnswer('**한 줄뿐인 답**')).toEqual({ title: '한 줄뿐인 답', body: '한 줄뿐인 답' })
+  expect(view.shortTitle('가'.repeat(15))).toBe('가'.repeat(15))
+  expect(view.shortTitle('가'.repeat(16))).toBe('가'.repeat(15) + '…')
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  await reply($, '입력칸에 글을 길게 쓰면 중간부터 화면에서 사라지는 문제가 있어')
+  expect(await texts($)).toContain(' 입력칸에 글을 길게 쓰면 중…') // 답이 오기 전: 글 앞 15자(빈칸 포함)
+  await turnStart($, 't1')
+  await done($, `[${a}.1] 입력칸 글 사라짐 / 원인 찾아 고침\n1. 원인\n2. 고친 것`)
+  const t = nodeOf(store, a)!.thread!
+  expect(t.map((r: PtreeReply) => [r.id, r.title, r.text])).toEqual([
+    [`${a}.1`, '입력칸 글 사라짐', '입력칸에 글을 길게 쓰면 중간부터 화면에서 사라지는 문제가 있어'],
+    [`${a}.2`, '원인 찾아 고침', '1. 원인\n2. 고친 것'],
+  ])
+  const shown = await texts($)
+  expect(shown).toContain(' 입력칸 글 사라짐')
+  expect(shown).toContain(' 원인 찾아 고침')
 })

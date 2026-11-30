@@ -4,7 +4,7 @@
 // session.uiDetailPress, 입력칸 Enter → thread.submitReply.
 //
 // 화면(위에서 아래로):
-//   ① 트리  — 노드 한 줄씩. 펼친 노드 아래에 메모와 문답(답글마다 한 줄 요약, 답글의 답글은 한 단 더 들여서).
+//   ① 트리  — 노드 한 줄씩. 펼친 노드 아래에 메모와 문답(답글마다 💬 한 줄 요약, 노드와 같은 가지 선으로. 답글의 답글은 그 가지 밑에).
 //   ② 상세  — 답글 줄에서 Enter를 누르면 그 답글의 전문이 여기(입력칸 바로 위)에 패널 폭 그대로 펼쳐진다.
 //             길면 쪽으로 나뉘고, 같은 줄에서 Enter를 또 누르면 다음 쪽 → 마지막 쪽 뒤에는 닫힌다.
 //   ③ 입력칸 — 패널 바닥에 하나. 쓰는 글 길이만큼 키가 자란다.
@@ -25,8 +25,8 @@ export const PANE_OPEN = { id: 'problem-tree', title: '문제트리', columns: 4
 
 /** 답글 입력칸의 테두리가 차지하는 줄 수 */
 const INPUT_FRAME = 2
-/** 문답의 들여쓰기는 이 단계까지만 깊어진다(더 깊은 답글은 같은 자리에 이어 쌓는다 — 폭을 지키려고) */
-const INDENT_MAX = 3
+/** 답글 줄의 표식(누가 썼는지는 가르지 않는다 — 전문을 펼치면 머리줄에 나온다) */
+const REPLY_ICON = '💬'
 
 // 답글 입력칸에 지금 쓰고 있는 글. 화면 상태(atom)가 아니라 모듈 변수다: 글자마다 다시 그리지 않으려는 것.
 // 패널은 애니메이션 때문에 주기적으로 다시 그려지는데, 그때 입력칸에 이 값을 돌려줘야 쓰던 글이 화면에서 사라지지 않는다.
@@ -105,34 +105,39 @@ export async function renderPane($: any, e: any) {
     </Button>
   )
 
-  // 문답 스레드: 답글마다 한 줄 요약. 답글의 답글은 한 단 더 들인다(INDENT_MAX 단까지).
-  const thread = (n: PtreeNode, parent: string | undefined, pad: string, depth: number) => {
+  // 문답 스레드: 답글마다 한 줄 요약, 노드와 같은 가지 선(├─ └─)으로 그린다. 답글의 답글은 그 답글의 가지 밑에.
+  // prefix = 이 단의 줄들이 공유하는 앞머리(위 단의 │ 와 빈칸), more = 이 답글들 뒤에 같은 단의 줄(하위 노드)이 더 오는가.
+  const thread = (n: PtreeNode, parent: string | undefined, prefix: string, more: boolean) => {
     const all = n.thread ?? []
     const waiting = new Set(view.waitingReplies(n).map(r => r.id))
     const kids = all.filter((r: PtreeReply) => r.parent === parent).sort((a: PtreeReply, b: PtreeReply) => a.at - b.at)
-    for (const r of kids) {
+    kids.forEach((r, k) => {
+      const lastHere = k === kids.length - 1 && !more
       const mark = waiting.has(r.id) ? ' ' + (view.isFreshWait(r, now) ? sand : view.SAND_FRAMES[0]) : ''
       const shownHere = detailReply?.id === r.id && detailRows > 0
-      const width = Math.max(6, cols - view.cells(pad) - 7 - view.cells(mark))
       put(
         <Box key={'row:' + r.id} flexDirection="row">
           <Box flexDirection="row" flexShrink={0}>
             {gutter('r:' + r.id, () => uiDetailPress($, r.id, shownHere ? pages : 1))}
-            <Text wrap="truncate-end">
-              {pad}
-              {cur === r.id ? view.CURSOR : '↳ '} {r.by === 'user' ? '👤' : '✨'}{' '}
-            </Text>
+            <Text dimColor>{prefix + (lastHere ? '└─' : '├─')}</Text>
+            <Text>{cur === r.id ? view.CURSOR : REPLY_ICON}</Text>
           </Box>
           <Text wrap="truncate-end" underline={shownHere}>
-            {view.clip(view.summaryOf(r.text), width)}
+            {' ' + view.replyLabel(r)}
           </Text>
           {mark ? <Text>{mark}</Text> : null}
         </Box>,
         1,
         r.id,
       )
-      thread(n, r.id, depth < INDENT_MAX ? pad + '  ' : pad, depth + 1)
-    }
+      thread(n, r.id, prefix + (lastHere ? '  ' : '│ '), false)
+    })
+  }
+  /** 화면에 보이는 하위 노드가 있는 노드 id들(그 노드의 답글 뒤에 가지가 더 이어지는지 알려고) */
+  const hasKids = new Set<string>()
+  for (const r of rows) {
+    const p = view.resolveParentRef(nodes, r.node.id)
+    if (p !== undefined) hasKids.add(p)
   }
 
   for (const { node: n, prefix, last, depth } of rows) {
@@ -197,7 +202,7 @@ export async function renderPane($: any, e: any) {
           Math.min(memoLines, view.linesAt(memo, width)),
         )
       }
-      thread(n, undefined, pad, 1)
+      thread(n, undefined, below, hasKids.has(n.id))
     }
   }
 
@@ -264,7 +269,7 @@ export async function renderPane($: any, e: any) {
       {detailReply && detailRows > 0 && (
         <Box flexDirection="column" flexShrink={0}>
           <Text dimColor wrap="truncate-end">
-            {'── ' + (detailReply.by === 'user' ? '👤 내 답글' : '✨ Claude의 답') + (pages > 1 ? ` · ${page + 1}/${pages}쪽 (Enter: 다음 쪽)` : ' (Enter: 닫기)') + ' ──'}
+            {'── ' + REPLY_ICON + ' ' + (detailReply.by === 'user' ? '내 답글' : 'Claude의 답') + (pages > 1 ? ` · ${page + 1}/${pages}쪽 (Enter: 다음 쪽)` : ' (Enter: 닫기)') + ' ──'}
           </Text>
           {detailLines.map(line => (
             <Text wrap="truncate-end">{line === '' ? ' ' : line}</Text>
