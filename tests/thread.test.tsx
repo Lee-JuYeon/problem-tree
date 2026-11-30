@@ -229,3 +229,31 @@ test('T10: 오래된 답 대기는 멈춘 모래시계 — 주기적 다시 그�
   expect(view.hasFreshWaiting(mk(now - view.WAIT_ANIM_MS - 1), now)).toBe(false)
   expect(view.hasFreshWaiting(mk(undefined), now)).toBe(false)
 })
+
+test('T11: 답글 입력칸은 쓰는 글 길이만큼 키가 자라고(최대까지), 보내면 기본으로 돌아온다', async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  expect(view.inputLines('한 줄', 44)).toBe(1)
+  expect(view.inputLines('가'.repeat(60), 44)).toBe(3) // 120칸 / 44칸
+  expect(view.inputLines('a\nb\nc', 44)).toBe(3)
+  const rowsNow = async () => {
+    const ui = await mountPane($)
+    const el: any = await ui.find({ type: 'Input' } as any)
+    await ui.unmount()
+    return el?.props?.rows ?? el?.rows
+  }
+  expect(await rowsNow()).toBe(2)
+  const ui = await mountPane($)
+  await ui.input({ key: 'reply', text: '가'.repeat(120), kind: 'change' } as any) // 240칸 / 입력칸 폭 36칸(패널 40칸 - 테두리·여백 4) → 7줄
+  await ui.unmount()
+  expect(await rowsNow()).toBe(7)
+  const ui2 = await mountPane($)
+  await ui2.input({ key: 'reply', text: '가'.repeat(2000), kind: 'change' } as any) // 아주 길어도 최대까지만
+  await ui2.unmount()
+  expect(await rowsNow()).toBeLessThanOrEqual(view.INPUT_MAX)
+  await reply($, '가'.repeat(120))
+  expect(await rowsNow()).toBe(2)
+})

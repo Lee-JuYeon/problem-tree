@@ -157,3 +157,8 @@ export async function uiOpen($: Any, ids: string[]): Promise<void> {
 export async function uiAsked($: Any, add: string[], drop: string[] = []): Promise<void> {
   await uiWrite($, u => ({ ...u, asked: [...new Set([...u.asked, ...add])].filter(id => !drop.includes(id)) }))
 }
+/** 답글 입력칸의 줄 수(쓰는 글 길이에 맞춘 값). 값이 바뀔 때만 쓴다 — 글자마다 다시 그리지 않게. */
+export async function uiInputRows($: Any, rows: number): Promise<void> {
+  if (((await read($, uiAtom)) as PtreeUi).inputRows === rows) return
+  await uiWrite($, u => (u.inputRows === rows ? u : { ...u, inputRows: rows }))
+}

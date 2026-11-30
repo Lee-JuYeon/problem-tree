@@ -66,9 +66,10 @@ export type PtreeTask = { type: string; node?: string; source: PtreeTaskSource }
 export type PtreeRunningTasks = { sid: string; map: Record<string, PtreeTask> }
 /**
  * 패널 화면 상태(휘발): open = 펼친 노드·답글 id, cur = 커서가 마지막으로 놓인 노드·답글 id(답글이 달릴 곳),
- * asked = 이 세션이 Claude에게 보내고 답을 기다리는 답글 id(이 목록에 있는 id의 답만 받아 붙인다).
+ * asked = 이 세션이 Claude에게 보내고 답을 기다리는 답글 id(이 목록에 있는 id의 답만 받아 붙인다),
+ * inputRows = 답글 입력칸이 지금 쓰는 글에 맞춰 차지할 줄 수(없으면 기본 2줄).
  */
-export type PtreeUi = { sid: string; open: string[]; cur?: string; asked: string[] }
+export type PtreeUi = { sid: string; open: string[]; cur?: string; asked: string[]; inputRows?: number }
 
 /**
  * 진단 로그 1건(store 키 `diag:<sessionId>`, 최근 50건). before/after = 그 훅이 쓰기 전/후의 turn.mainTurnId.

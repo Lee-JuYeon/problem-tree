@@ -359,3 +359,12 @@ export function clip(text: string, maxCells: number): string {
   }
   return out + '…'
 }
+
+/** 줄 버튼의 글자: 빈 점자(U+2800). 한 칸을 차지하지만 아무것도 그리지 않는다 — 평소에도, 포커스돼 색이 바뀌어도 안 보인다. */
+export const GUTTER = '\u2800'
+/** 답글 입력칸: 기본 줄 수와 최대 줄 수 */
+export const INPUT_MIN = 2
+export const INPUT_MAX = 12
+/** 그 폭의 입력칸에서 그 글이 차지하는 줄 수(줄바꿈 포함) */
+export const inputLines = (text: string, width: number): number =>
+  text.split('\n').reduce((sum, line) => sum + linesAt(line, width), 0)

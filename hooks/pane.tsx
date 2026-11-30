@@ -11,15 +11,15 @@
 
 import type { PtreeNode, PtreeReply } from '../types'
 import { readCache } from './lib/store'
-import { readSession, readUi, uiToggle } from './lib/session'
+import { readSession, readUi, uiToggle, uiInputRows } from './lib/session'
 import { submitReply } from './lib/thread'
 import * as view from './lib/view'
 
 // 패널 id 'problem-tree'는 register.tsx의 ui.render 매처(리터럴)와 같아야 한다.
 export const PANE_OPEN = { id: 'problem-tree', title: '문제트리', columns: 48 } as const
 
-/** 답글 입력칸이 차지하는 줄 수(테두리 2 + 입력 2) */
-const INPUT_ROWS = 4
+/** 답글 입력칸의 테두리가 차지하는 줄 수 */
+const INPUT_FRAME = 2
 /** 접힌 답글이 보여 주는 글자 수 */
 const REPLY_PEEK = 26
 // 창 불변식: 커서가 놓인 줄과, 그 위·아래로 가장 가까운 "커서가 갈 수 있는 줄"은 항상 그려진다
@@ -60,8 +60,14 @@ export async function renderPane($: any, e: any) {
     e.props?.scroll?.bodyRows ?? (e.viewport?.rows !== undefined ? e.viewport.rows - 6 : undefined)
   const total = bodyRows !== undefined ? Math.max(3, bodyRows) : undefined
   // 자리가 모자라면 입력칸부터 접고, 그래도 모자라면 ↑↓ 남은 수 표시를 뺀다.
-  const showInput = total === undefined || total - head.length >= INPUT_ROWS + 5
-  const room = total !== undefined ? Math.max(1, total - head.length - (showInput ? INPUT_ROWS : 0)) : undefined
+  const showInput = total === undefined || total - head.length >= view.INPUT_MIN + INPUT_FRAME + 5
+  // 입력칸은 쓰는 글 길이만큼 키가 자란다(기본 2줄). 트리에 최소 5줄은 남긴다.
+  const inputMax =
+    total === undefined ? view.INPUT_MAX : Math.max(view.INPUT_MIN, Math.min(view.INPUT_MAX, total - head.length - INPUT_FRAME - 5))
+  const inputRows = Math.max(view.INPUT_MIN, Math.min(inputMax, ui.inputRows ?? view.INPUT_MIN))
+  const inputWidth = Math.max(8, cols - 4)
+  const room =
+    total !== undefined ? Math.max(1, total - head.length - (showInput ? inputRows + INPUT_FRAME : 0)) : undefined
   const showHints = room === undefined || room >= 5
   /** 트리 줄에 쓸 수 있는 줄 수 */
   const budget = room !== undefined ? Math.max(1, room - (showHints ? 2 : 0)) : undefined
@@ -72,10 +78,10 @@ export async function renderPane($: any, e: any) {
 
   const lines: Line[] = []
   const put = (el: unknown, h: number, id?: string) => lines.push({ el, h, id })
-  /** 줄 맨 왼쪽의 한 칸짜리 버튼. 배경에 묻히는 색이라 평소엔 안 보인다. */
+  /** 줄 맨 왼쪽의 한 칸짜리 버튼. 글자가 빈 점자라 평소에도, 포커스돼도 아무것도 안 보인다. */
   const gutter = (key: string, id: string) => (
     <Button key={key} plain onPress={() => uiToggle($, id)}>
-      <Text color="inverseText">·</Text>
+      <Text color="inverseText">{view.GUTTER}</Text>
     </Button>
   )
 
@@ -235,10 +241,14 @@ export async function renderPane($: any, e: any) {
         <Box flexDirection="column" borderStyle="single" borderDimColor paddingX={1}>
           <Input
             key="reply"
-            rows={2}
+            rows={inputRows}
             placeholder={cur !== undefined ? '답글 달기' : '노드에 커서를 두면 거기에 답글이 달립니다'}
             submitLabel="답글"
-            onSubmit={(value: string) => submitReply($, value)}
+            onInput={(value: string) => uiInputRows($, Math.max(view.INPUT_MIN, Math.min(inputMax, view.inputLines(value, inputWidth))))}
+            onSubmit={async (value: string) => {
+              await submitReply($, value)
+              await uiInputRows($, view.INPUT_MIN)
+            }}
           />
         </Box>
       )}
