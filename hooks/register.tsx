@@ -7,7 +7,7 @@ import type { Register, Timer } from 'claude-code'
 import { readCache, loadTree, migrate, gc, diagPush, diagGc, adoptSiblings, loadConfig } from './lib/store'
 import {
   ensureSession, tasksReplace, ensureCutoff, turnStart, turnEnd, taskDrop,
-  readSession, bindAgent, taskProvisional, uiCursor,
+  readSession, bindAgent, taskProvisional, uiCursor, readUi,
 } from './lib/session'
 import { attachAnswers } from './lib/thread'
 import { TOOLS, runTool, type ToolName } from './lib/tools'
@@ -23,10 +23,10 @@ let timer: Timer | undefined
 // stale 일수 갱신용 1시간 주기 타이머. 모듈 변수로 1개만 유지 — session.start마다 누적되지 않게.
 let staleTimer: Timer | undefined
 
-function ensureTimer($: any, s: view.SessionView, waiting: boolean) {
-  // 메인 턴이 돌거나, 백그라운드 작업이 있거나, 보낸 지 얼마 안 된 답 대기(도는 모래시계)가 있을 때만
-  // 주기적으로 다시 그린다. 오래된 답 대기는 멈춘 모래시계라 타이머를 켜지 않는다.
-  const on = s.turn.mainTurnId !== undefined || Object.keys(s.tasks.map).length > 0 || waiting
+function ensureTimer($: any, s: view.SessionView, animating: boolean) {
+  // 메인 턴이 돌거나, 백그라운드 작업이 있거나, 움직이는 표식이 있을 때만 주기적으로 다시 그린다:
+  // 보낸 지 얼마 안 된 답 대기(도는 모래시계), 방금 펼친 상세 보기(깜빡이는 줄 표식). 오래된 것은 멈춘 채 둔다.
+  const on = s.turn.mainTurnId !== undefined || Object.keys(s.tasks.map).length > 0 || animating
   if (on && !timer) timer = $.clock.every(view.FRAME_MS, () => void $.ui.invalidate('ui.render'))
   else if (!on && timer) {
     timer.cancel()
@@ -36,7 +36,8 @@ function ensureTimer($: any, s: view.SessionView, waiting: boolean) {
 
 async function afterWrite($: any) {
   const s = await readSession($)
-  ensureTimer($, s, view.hasFreshWaiting((await readCache($)).nodes, await $.clock.now()))
+  const now = await $.clock.now()
+  ensureTimer($, s, view.hasFreshWaiting((await readCache($)).nodes, now) || view.isDetailBlinking((await readUi($)).detail, now))
 }
 
 // 백그라운드 작업(셸/워크플로/모니터) 결과의 task id를 잡아 provisional로 올린다.
@@ -254,6 +255,16 @@ export const register: Register = on => {
   // ---------- pane ----------
   on('ui.render', { component: 'Pane', requestId: 'problem-tree' }, ($, e) => renderPane($, e))
   on('ui.render', { component: 'Pane', requestId: 'problem-tree-settings' }, ($, e) => renderSettings($, e))
+  // 패널의 버튼을 누른 뒤(펼침·상세 보기) 움직이는 표식이 생겼거나 없어졌을 수 있다 → 다시 그리기 타이머를 맞춘다.
+  on('ui.press', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      await afterWrite($)
+    } catch {
+      /* 타이머 맞추기 실패가 누름을 막지 않게 */
+    }
+    return r
+  })
   // 커서(포커스 링)가 놓인 노드·답글을 기억한다 = 답글이 달릴 곳. 입력칸으로 옮겨 가도 유지된다.
   on('ui.focus', async ($, e, next) => {
     try {

@@ -86,7 +86,7 @@ export type PtreeConfigView = { value: PtreeConfig; models: string[]; note: stri
  * 패널 화면 상태(휘발): open = 펼친 노드·답글 id, cur = 커서가 마지막으로 놓인 노드·답글 id(답글이 달릴 곳),
  * asked = 이 세션이 Claude에게 보내고 답을 기다리는 답글 id(이 목록에 있는 id의 답만 받아 붙인다),
  * inputRows = 답글 입력칸이 지금 쓰는 글에 맞춰 차지할 줄 수(없으면 기본 2줄),
- * detail = 입력칸 위 상세 보기에 펼친 답글 id와 지금 보는 쪽(0부터).
+ * detail = 입력칸 위 상세 보기에 펼친 답글 id와 지금 보는 쪽(0부터), at = 펼치거나 쪽을 넘긴 시각(그 줄 표식을 깜빡이는 기준).
  */
 export type PtreeUi = {
   sid: string
@@ -94,7 +94,7 @@ export type PtreeUi = {
   cur?: string
   asked: string[]
   inputRows?: number
-  detail?: { id: string; page: number }
+  detail?: { id: string; page: number; at?: number }
 }
 
 /**

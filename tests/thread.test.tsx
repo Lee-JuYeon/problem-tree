@@ -548,3 +548,36 @@ test('T24: 저장된 주소가 이 컴퓨터 밖이면 로컬 호출을 하지 �
   expect(nodeOf(store, a)!.thread![1]!.title).toBeUndefined()
   expect(nodeOf(store, a)!.thread![1]!.text).toBe(ANSWER)
 })
+
+test('T25: 상세 보기에 펼친 답글은 트리의 그 줄 표식이 깜빡인다(다른 답글 줄은 그대로)', async ($, on) => {
+  const bt = boot(on)
+  const { store } = bt
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  await reply($, '첫 물음')
+  await reply($, '둘째 물음') // 커서는 노드에 있다 → 둘 다 노드 바로 밑
+  await press($, 'r:' + `${a}.1`) // 첫 물음을 상세 보기에(커서도 그 줄)
+  const iconsAt = async () => {
+    const shown = await texts($)
+    const i1 = shown.indexOf(' 첫 물음')
+    const i2 = shown.indexOf(' 둘째 물음')
+    return [shown[i1 - 1], shown[i2 - 1]]
+  }
+  const seen = new Set<string>()
+  for (let i = 0; i < 4; i++) {
+    const [first, second] = await iconsAt()
+    seen.add(first!)
+    expect(second).toBe('💬') // 펼치지 않은 줄은 깜빡이지 않는다
+    await bt.clock.advance(view.FRAME_MS)
+  }
+  expect([...seen].sort()).toEqual(['  ', view.CURSOR].sort()) // 켜짐(커서 표식)·꺼짐(빈칸)을 번갈아
+  await bt.clock.advance(view.DETAIL_BLINK_MS) // 오래 열어 두면 깜빡임을 멈춘다(밑줄만 남는다)
+  const still = new Set<string>()
+  for (let i = 0; i < 4; i++) {
+    still.add((await iconsAt())[0]!)
+    await bt.clock.advance(view.FRAME_MS)
+  }
+  expect([...still]).toEqual([view.CURSOR])
+})

@@ -6,6 +6,7 @@
 // 화면(위에서 아래로):
 //   ① 트리  — 노드 한 줄씩. 펼친 노드 아래에 메모와 문답(답글마다 💬 한 줄 요약, 노드와 같은 가지 선으로. 답글의 답글은 그 가지 밑에).
 //   ② 상세  — 답글 줄에서 Enter를 누르면 그 답글의 전문이 여기(입력칸 바로 위)에 패널 폭 그대로 펼쳐진다.
+//             어느 답글을 펼쳤는지는 트리의 그 줄에 밑줄 + 깜빡이는 표식으로 보인다.
 //             길면 쪽으로 나뉘고, 같은 줄에서 Enter를 또 누르면 다음 쪽 → 마지막 쪽 뒤에는 닫힌다.
 //   ③ 입력칸 — 패널 바닥에 하나. 쓰는 글 길이만큼 키가 자란다.
 //   · 줄 맨 왼쪽 한 칸이 그 줄의 버튼이다(↑↓로 옮겨 다닌다). 엔진이 포커스된 버튼을 반전시키므로
@@ -52,6 +53,8 @@ export async function renderPane($: any, e: any) {
   const mainFrame = view.MAIN_FRAMES[frame % 4]
   const bgFrame = view.BG_FRAMES[frame % 4]
   const sand = view.SAND_FRAMES[frame % view.SAND_FRAMES.length]
+  /** 상세 보기에 펼친 답글의 줄 표식이 지금 꺼진 박자인가(깜빡임: 켜짐·꺼짐을 번갈아) */
+  const blinkOff = view.isDetailBlinking(ui.detail, now) && frame % 2 === 1
   const open = new Set(ui.open)
   const cur = ui.cur
 
@@ -121,7 +124,7 @@ export async function renderPane($: any, e: any) {
           <Box flexDirection="row" flexShrink={0}>
             {gutter('r:' + r.id, () => uiDetailPress($, r.id, shownHere ? pages : 1))}
             <Text dimColor>{prefix + (lastHere ? '└─' : '├─')}</Text>
-            <Text>{cur === r.id ? view.CURSOR : REPLY_ICON}</Text>
+            <Text>{shownHere && blinkOff ? '  ' : cur === r.id ? view.CURSOR : REPLY_ICON}</Text>
           </Box>
           <Text wrap="truncate-end" underline={shownHere}>
             {' ' + view.replyLabel(r)}

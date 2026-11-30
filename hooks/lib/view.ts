@@ -551,3 +551,8 @@ export function keepsContent(source: string, tidied: string): boolean {
   const kept = words.filter(w => hay.includes(w)).length
   return kept / words.length >= 0.9 && [...tidied].length <= [...source].length * 1.5 + 80
 }
+
+/** 상세 보기에 펼친 답글의 줄 표식을 깜빡이는 시간(펼치거나 쪽을 넘긴 뒤부터). 그 뒤로는 밑줄만 남는다 — 열어 둔 채 두어도 끝없이 다시 그리지 않게. */
+export const DETAIL_BLINK_MS = 10 * 60_000
+export const isDetailBlinking = (detail: { at?: number } | undefined, now: number): boolean =>
+  detail?.at !== undefined && now - detail.at < DETAIL_BLINK_MS
