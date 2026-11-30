@@ -1,6 +1,7 @@
 // 문답 스레드: 답글 저장(노드 행의 thread) · 답 대기 · Claude 답 붙이기 · 패널 표시 · GC 제외.
 import { expect, test } from 'claude-code/testing'
 import { boot, start, call, turnStart, nodeIds, nodeOf, mountPane } from './harness'
+import { OPTS, peek } from './peek'
 import * as view from '../hooks/lib/view'
 import type { PtreeNode, PtreeReply } from '../types'
 
@@ -256,4 +257,31 @@ test('T11: 답글 입력칸은 쓰는 글 길이만큼 키가 자라고(최대�
   expect(await rowsNow()).toBeLessThanOrEqual(view.INPUT_MAX)
   await reply($, '가'.repeat(120))
   expect(await rowsNow()).toBe(2)
+})
+
+test('T12: 답글의 줄바꿈(문단·번호 목록)을 살려 접는다 — 넘치면 마지막 줄 끝에 …', () => {
+  expect(view.wrapLines('한 줄', 20, 5)).toEqual(['한 줄'])
+  expect(view.wrapLines('1. 첫째\n2. 둘째\n\n\n문단', 20, 9)).toEqual(['1. 첫째', '2. 둘째', '', '문단'])
+  expect(view.wrapLines('가나다라마바사', 6, 9)).toEqual(['가나다', '라마바', '사']) // 한글은 2칸
+  expect(view.wrapLines('a\nb\nc\nd', 10, 2)).toEqual(['a', 'b…'])
+  expect(view.wrapLines('가'.repeat(40), 10, 2)).toEqual(['가가가가가', '가가가가…'])
+  expect(view.wrapLines('', 10, 3)).toEqual([''])
+})
+
+test('T13: 패널에서 답글을 달면 그 노드가 작업 대상(포인터)이 되고, 펼친 답은 줄바꿈대로 여러 줄로 보인다', OPTS, async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  const b = await addId($, store, '문제B')
+  await call($, 'focus_problem', { nodeId: b })
+  expect((await peek($)).pointer.node).toBe(b)
+  await press($, 'n:' + a)
+  await reply($, '물음')
+  expect((await peek($)).pointer.node).toBe(a) // 답글을 단 노드로 포인터가 옮겨 온다
+  await turnStart($, 't1')
+  await done($, `[${a}.1] 요약 한 줄\n1. 첫째 항목\n2. 둘째 항목`)
+  await press($, 'r:' + `${a}.2`) // Claude 답글을 펼치고 커서를 그 위에
+  const shown = await texts($)
+  for (const line of ['요약 한 줄', '1. 첫째 항목', '2. 둘째 항목']) expect(shown).toContain(line)
 })

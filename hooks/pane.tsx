@@ -24,8 +24,12 @@ const INPUT_FRAME = 2
 const REPLY_PEEK = 26
 // 창 불변식: 커서가 놓인 줄과, 그 위·아래로 가장 가까운 "커서가 갈 수 있는 줄"은 항상 그려진다
 // (안 그려지면 ↑↓로 그 줄을 지나갈 수 없다). 그래서 줄 높이를 묶는다:
-//   커서가 없는 답글 = 1줄, 메모 = memoLines줄(좁으면 안 그림), 커서가 놓인 답글 = 남는 만큼.
-// 커서 줄과 이웃 사이에 낄 수 있는 것은 메모 하나뿐이므로 위·아래로 각각 (메모 + 이웃 1줄)을 남기면 된다.
+//   커서가 없는 펼친 답글 = openLines줄, 메모 = memoLines줄(좁으면 안 그림), 커서가 놓인 답글 = 남는 만큼.
+// 커서 줄과 이웃 사이에 낄 수 있는 것은 메모 하나뿐이므로 위·아래로 각각 (메모 + 이웃 openLines줄)을 남기면 된다.
+
+// 답글 입력칸에 지금 쓰고 있는 글. 화면 상태(atom)가 아니라 모듈 변수다: 글자마다 다시 그리지 않으려는 것.
+// 패널은 애니메이션 때문에 주기적으로 다시 그려지는데, 그때 입력칸에 이 값을 돌려줘야 쓰던 글이 화면에서 사라지지 않는다.
+let draft = ''
 
 type Line = { el: unknown; h: number; id?: string }
 
@@ -73,8 +77,10 @@ export async function renderPane($: any, e: any) {
   const budget = room !== undefined ? Math.max(1, room - (showHints ? 2 : 0)) : undefined
   /** 메모가 차지하는 줄 수(0 = 좁아서 안 그림) */
   const memoLines = budget === undefined ? 3 : budget >= 10 ? 2 : budget >= 5 ? 1 : 0
-  /** 커서가 놓인 답글이 쓸 수 있는 줄 수: 위·아래로 (메모 + 이웃 한 줄)씩을 남긴 나머지 */
-  const curLines = budget === undefined ? 40 : Math.max(1, budget - 2 * (memoLines + 1))
+  /** 커서가 없는 펼친 답글이 보여 주는 줄 수 */
+  const openLines = budget === undefined || budget >= 20 ? 3 : 1
+  /** 커서가 놓인 답글이 쓸 수 있는 줄 수: 위·아래로 (메모 + 이웃)씩을 남긴 나머지 */
+  const curLines = budget === undefined ? 40 : Math.max(1, budget - 2 * (memoLines + openLines))
 
   const lines: Line[] = []
   const put = (el: unknown, h: number, id?: string) => lines.push({ el, h, id })
@@ -92,11 +98,13 @@ export async function renderPane($: any, e: any) {
     const kids = all.filter((r: PtreeReply) => r.parent === parent).sort((a: PtreeReply, b: PtreeReply) => a.at - b.at)
     for (const r of kids) {
       const isOpen = open.has(r.id)
-      // 펼친 답글도 줄 수를 묶는다: 한 줄이 창을 다 차지하면 이웃 줄이 안 그려져 ↑↓로 지나갈 수 없게 된다.
+      // 펼친 답글은 글의 줄바꿈(문단·번호 목록)을 살려 여러 줄로 그린다. 다만 줄 수는 묶는다:
+      // 한 답글이 창을 다 차지하면 이웃 줄이 안 그려져 ↑↓로 지나갈 수 없게 된다.
       const width = Math.max(8, cols - view.cells(pad) - 7)
+      const mark = waiting.has(r.id) ? ' ' + (view.isFreshWait(r, now) ? sand : view.SAND_FRAMES[0]) : ''
       const shown = isOpen
-        ? view.clip(r.text, width * (cur === r.id ? curLines : 1) - 3)
-        : r.text.length > REPLY_PEEK ? r.text.slice(0, REPLY_PEEK) + '…' : r.text
+        ? view.wrapLines(r.text, width - (mark ? 3 : 0), cur === r.id ? curLines : openLines)
+        : [view.clip(r.text, Math.min(REPLY_PEEK * 2, width - (mark ? 3 : 0)))]
       put(
         <Box key={'row:' + r.id} flexDirection="row">
           <Box flexDirection="row" flexShrink={0}>
@@ -107,13 +115,12 @@ export async function renderPane($: any, e: any) {
             </Text>
           </Box>
           <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-            <Text>
-              {shown}
-              {waiting.has(r.id) ? ' ' + (view.isFreshWait(r, now) ? sand : view.SAND_FRAMES[0]) : ''}
-            </Text>
+            {shown.map((line, k) => (
+              <Text wrap="truncate-end">{(line === '' ? ' ' : line) + (k === shown.length - 1 ? mark : '')}</Text>
+            ))}
           </Box>
         </Box>,
-        Math.min(cur === r.id ? curLines : 1, view.linesAt(shown + '   ', width)),
+        shown.length,
         r.id,
       )
       if (isOpen) thread(n, r.id, pad + '  ')
@@ -242,10 +249,15 @@ export async function renderPane($: any, e: any) {
           <Input
             key="reply"
             rows={inputRows}
+            value={draft}
             placeholder={cur !== undefined ? '답글 달기' : '노드에 커서를 두면 거기에 답글이 달립니다'}
             submitLabel="답글"
-            onInput={(value: string) => uiInputRows($, Math.max(view.INPUT_MIN, Math.min(inputMax, view.inputLines(value, inputWidth))))}
+            onInput={(value: string) => {
+              draft = value
+              return uiInputRows($, Math.max(view.INPUT_MIN, Math.min(inputMax, view.inputLines(value, inputWidth))))
+            }}
             onSubmit={async (value: string) => {
+              draft = ''
               await submitReply($, value)
               await uiInputRows($, view.INPUT_MIN)
             }}

@@ -6,7 +6,7 @@
 import type { PtreeNode, PtreeReply } from '../../types'
 import { loadTree } from './store'
 import { readUi, uiOpen, uiAsked } from './session'
-import { replyAdd, replyAsked } from './ops'
+import { replyAdd, replyAsked, focus } from './ops'
 import * as view from './view'
 
 type Any = any
@@ -56,7 +56,8 @@ export async function sendWaiting($: Any): Promise<number> {
     $.prompt.submit({
       text:
         `문제트리 패널에서 사용자가 답글 ${ids.length}개를 달았습니다. 각각에 답해 주세요. ` +
-        '답마다 줄 맨 앞에 대괄호로 그 답글의 id를 붙이세요(예: [ab12.3] 답 내용). 그 밖의 글은 붙이지 마세요.\n\n' +
+        '답마다 줄 맨 앞에 대괄호로 그 답글의 id를 붙이세요(예: [ab12.3] 답 내용). 그 밖의 글은 붙이지 마세요. ' +
+        '답은 좁은 패널에서 읽으니 짧게 쓰고, 내용이 여러 가지면 한 덩어리로 잇지 말고 줄을 바꿔 번호나 글머리표로 나누세요.\n\n' +
         lines.join('\n'),
     }),
   ).catch(() => undefined)
@@ -79,6 +80,9 @@ export async function submitReply($: Any, value: string): Promise<void> {
     return
   }
   await uiOpen($, [target])
+  // 답글을 단 노드가 곧 지금부터의 작업 대상이다 → 포인터를 그 노드로(이 답글의 턴이 도는 동안 그 노드가 반짝인다).
+  // 완료된 노드면 focus가 거절하고 포인터는 그대로다.
+  await focus($, view.isReplyId(target) ? view.replyNodeId(target) : target, 'user')
   await sendWaiting($)
 }
 

@@ -368,3 +368,52 @@ export const INPUT_MAX = 12
 /** 그 폭의 입력칸에서 그 글이 차지하는 줄 수(줄바꿈 포함) */
 export const inputLines = (text: string, width: number): number =>
   text.split('\n').reduce((sum, line) => sum + linesAt(line, width), 0)
+
+/**
+ * 글을 그 폭에 맞게 화면 줄로 접는다. 글 안의 줄바꿈(문단·번호 목록)은 살린다. maxLines를 넘으면 마지막 줄 끝에 …을 붙인다.
+ * 빈 줄은 문단 사이 한 줄만 남긴다.
+ */
+export function wrapLines(text: string, width: number, maxLines: number): string[] {
+  const w = Math.max(4, width)
+  const out: string[] = []
+  let cutOff = false
+  const paras = text.replace(/\r/g, '').split('\n')
+  outer: for (let p = 0; p < paras.length; p++) {
+    const para = paras[p]!.replace(/\s+$/, '')
+    if (para === '') {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('')
+      continue
+    }
+    let line = ''
+    let used = 0
+    for (const ch of para) {
+      const c = (ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1
+      if (used + c > w) {
+        out.push(line)
+        if (out.length >= maxLines) {
+          cutOff = true
+          break outer
+        }
+        line = ''
+        used = 0
+      }
+      line += ch
+      used += c
+    }
+    out.push(line)
+    if (out.length >= maxLines && p < paras.length - 1 && paras.slice(p + 1).some(x => x.trim() !== '')) {
+      cutOff = true
+      break
+    }
+  }
+  while (out.length > 0 && out[out.length - 1] === '') out.pop()
+  if (out.length > maxLines) {
+    out.length = maxLines
+    cutOff = true
+  }
+  if (cutOff && out.length > 0) {
+    const last = out[out.length - 1]!
+    out[out.length - 1] = (cells(last) > w - 1 ? clip(last, w - 1).replace(/…$/, '') : last) + '…'
+  }
+  return out.length > 0 ? out : ['']
+}
