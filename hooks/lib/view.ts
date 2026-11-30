@@ -417,3 +417,21 @@ export function wrapLines(text: string, width: number, maxLines: number): string
   }
   return out.length > 0 ? out : ['']
 }
+
+/**
+ * 패널에 그릴 읽기용 글. 패널은 마크다운을 그리지 못하므로 꾸밈 기호만 걷어 낸다:
+ * 굵게(**·__)·백틱·제목(#)은 지우고, 글머리표(- *)는 •로, 번호 목록은 그대로 둔다. 줄바꿈은 건드리지 않는다.
+ */
+export function plain(text: string): string {
+  return text
+    .split('\n')
+    .map(line =>
+      line
+        .replace(/^(\s*)#{1,6}\s+/, '$1')
+        .replace(/^(\s*)[-*]\s+/, '$1• ')
+        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+        .replace(/__([^_\n]+)__/g, '$1')
+        .replace(/`([^`\n]+)`/g, '$1'),
+    )
+    .join('\n')
+}

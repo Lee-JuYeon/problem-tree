@@ -78,7 +78,7 @@ export async function renderPane($: any, e: any) {
   /** 메모가 차지하는 줄 수(0 = 좁아서 안 그림) */
   const memoLines = budget === undefined ? 3 : budget >= 10 ? 2 : budget >= 5 ? 1 : 0
   /** 커서가 없는 펼친 답글이 보여 주는 줄 수 */
-  const openLines = budget === undefined || budget >= 20 ? 3 : 1
+  const openLines = budget === undefined || budget >= 30 ? 6 : budget >= 20 ? 3 : 1
   /** 커서가 놓인 답글이 쓸 수 있는 줄 수: 위·아래로 (메모 + 이웃)씩을 남긴 나머지 */
   const curLines = budget === undefined ? 40 : Math.max(1, budget - 2 * (memoLines + openLines))
 
@@ -103,8 +103,8 @@ export async function renderPane($: any, e: any) {
       const width = Math.max(8, cols - view.cells(pad) - 7)
       const mark = waiting.has(r.id) ? ' ' + (view.isFreshWait(r, now) ? sand : view.SAND_FRAMES[0]) : ''
       const shown = isOpen
-        ? view.wrapLines(r.text, width - (mark ? 3 : 0), cur === r.id ? curLines : openLines)
-        : [view.clip(r.text, Math.min(REPLY_PEEK * 2, width - (mark ? 3 : 0)))]
+        ? view.wrapLines(view.plain(r.text), width - (mark ? 3 : 0), cur === r.id ? curLines : openLines)
+        : [view.clip(view.plain(r.text), Math.min(REPLY_PEEK * 2, width - (mark ? 3 : 0)))]
       put(
         <Box key={'row:' + r.id} flexDirection="row">
           <Box flexDirection="row" flexShrink={0}>
@@ -143,6 +143,9 @@ export async function renderPane($: any, e: any) {
     const markerDim = resolved || planned
     const suffix = litMain && bg ? ` +${L.bgOf[n.id]}` : ''
     const isCur = cur === n.id
+    // 작업 중(반짝이는) 노드는 커서가 놓여도 반짝이는 표식을 그대로 둔다 — ▶️로 덮으면 "지금 도는 중"이 안 보인다.
+    // 그때 커서는 제목 밑줄로 표시한다.
+    const lit = litMain || litBgOnly
     const waits = view.waitingReplies(n)
     const wait = waits.length > 0
     const nodeSand = waits.some(r => view.isFreshWait(r, now)) ? sand : view.SAND_FRAMES[0]
@@ -153,10 +156,16 @@ export async function renderPane($: any, e: any) {
         <Box flexDirection="row" flexShrink={0}>
           {gutter('n:' + n.id, n.id)}
           <Text color={markerColor} dimColor={markerDim && !isCur} weight={litMain ? 'semibold' : undefined}>
-            {`${branch}${isCur ? view.CURSOR : marker + ' '}`}
+            {`${branch}${isCur && !lit ? view.CURSOR : marker + ' '}`}
           </Text>
         </Box>
-        <Text dimColor={resolved} weight={litMain ? 'semibold' : undefined} wrap="truncate-end" color={litMain ? 'claude' : undefined}>
+        <Text
+          dimColor={resolved}
+          weight={litMain ? 'semibold' : undefined}
+          wrap="truncate-end"
+          color={litMain ? 'claude' : undefined}
+          underline={isCur && lit}
+        >
           {' ' + title}
         </Text>
         {suffix ? <Text dimColor>{suffix}</Text> : null}

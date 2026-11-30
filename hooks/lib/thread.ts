@@ -5,7 +5,7 @@
 
 import type { PtreeNode, PtreeReply } from '../../types'
 import { loadTree } from './store'
-import { readUi, uiOpen, uiAsked } from './session'
+import { readUi, uiOpen, uiAsked, uiCursor } from './session'
 import { replyAdd, replyAsked, focus } from './ops'
 import * as view from './view'
 
@@ -98,15 +98,20 @@ export async function attachAnswers($: Any, answer: string): Promise<number> {
   let n = 0
   const opened: string[] = []
   const settled: string[] = []
+  let last: string | undefined
   for (const g of got) {
     const r = await replyAdd($, { target: g.id, text: g.text, by: 'claude', onlyIfUnanswered: true })
     settled.push(g.id)
     if (r.id !== undefined) {
       n++
-      opened.push(g.id, view.replyNodeId(g.id))
+      // 새로 달린 답은 펼쳐서 보여 준다(접힌 한 줄이 아니라 문단·목록이 보이게).
+      opened.push(g.id, view.replyNodeId(g.id), r.id)
+      last = r.id
     }
   }
   await uiAsked($, [], settled)
   if (opened.length > 0) await uiOpen($, opened)
+  // 커서를 방금 달린 답으로 옮긴다: 커서가 놓인 답글이 가장 길게 보이고, 이어서 쓰는 답글은 그 답 밑에 달린다.
+  if (last !== undefined) await uiCursor($, last)
   return n
 }

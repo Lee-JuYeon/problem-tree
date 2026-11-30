@@ -203,11 +203,15 @@ test('T8: 답이 안 온 답글은 10분 뒤 다음 제출 때 같이 다시 나
 })
 
 test('T9: 아주 긴 답글을 펼쳐도 위아래 줄이 그려진다(↑↓로 지나갈 수 있다)', async ($, on) => {
-  const { store } = boot(on)
+  const bt = boot(on)
+  const { store } = bt
   prompts(on)
   await start($)
   const ids: string[] = []
-  for (let i = 0; i < 12; i++) ids.push(await addId($, store, '문제' + i))
+  for (let i = 0; i < 12; i++) {
+    ids.push(await addId($, store, '문제' + i))
+    await bt.clock.advance(1000) // 만든 순서 = 화면 순서가 되게(같은 시각이면 id 글자순이라 가운데가 보장되지 않는다)
+  }
   const mid = ids[5]!
   await press($, 'n:' + mid)
   await reply($, '가'.repeat(900))
@@ -280,8 +284,22 @@ test('T13: 패널에서 답글을 달면 그 노드가 작업 대상(포인터)�
   await reply($, '물음')
   expect((await peek($)).pointer.node).toBe(a) // 답글을 단 노드로 포인터가 옮겨 온다
   await turnStart($, 't1')
-  await done($, `[${a}.1] 요약 한 줄\n1. 첫째 항목\n2. 둘째 항목`)
-  await press($, 'r:' + `${a}.2`) // Claude 답글을 펼치고 커서를 그 위에
+  await done($, `[${a}.1] **요약** 한 줄\n1. 첫째 항목\n- \`둘째\` 항목`)
+  // 새로 달린 답은 누르지 않아도 펼쳐져 있고 커서가 그 위에 있다.
   const shown = await texts($)
-  for (const line of ['요약 한 줄', '1. 첫째 항목', '2. 둘째 항목']) expect(shown).toContain(line)
+  for (const line of ['요약 한 줄', '1. 첫째 항목', '• 둘째 항목']) expect(shown).toContain(line) // 꾸밈 기호는 걷어 낸다
+})
+
+test('T14: 작업 중인 노드는 커서가 놓여도 반짝이는 표식을 유지한다(▶️로 덮지 않는다)', async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a) // 커서를 그 노드에
+  expect((await texts($)).some(t => t.includes(view.CURSOR))).toBe(true)
+  await call($, 'focus_problem', { nodeId: a })
+  await turnStart($, 't1') // 그 노드가 작업 중(반짝임)
+  const lit = await texts($)
+  expect(lit.some(t => t.includes(view.CURSOR))).toBe(false)
+  expect(lit.some(t => /^[○◐●] $/.test(t))).toBe(true)
 })
