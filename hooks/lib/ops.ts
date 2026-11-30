@@ -243,7 +243,7 @@ export async function list($: Any): Promise<string> {
  */
 export async function replyAdd(
   $: Any,
-  args: { target: string; text: string; by: 'user' | 'claude'; onlyIfUnanswered?: boolean; title?: string; targetTitle?: string },
+  args: { target: string; text: string; by: 'user' | 'claude'; onlyIfUnanswered?: boolean },
 ): Promise<{ id?: string; error?: string }> {
   const text = args.text.trim()
   if (!text) return { error: '빈 답글' }
@@ -262,11 +262,7 @@ export async function replyAdd(
     }
     id = view.nextReplyId(d)
     const cut = text.length > view.REPLY_MAX ? text.slice(0, view.REPLY_MAX) + '…' : text
-    const title = args.title?.trim()
-    thread.push({ id, ...(parent !== undefined ? { parent } : {}), by: args.by, ...(title ? { title } : {}), text: cut, at: now })
-    // 답을 달면서, 그 답이 달리는 답글(사용자의 글)에도 요약 제목을 붙여 준다.
-    const tt = args.targetTitle?.trim()
-    if (tt && parent !== undefined) for (const x of thread) if (x.id === parent && x.title === undefined) x.title = tt
+    thread.push({ id, ...(parent !== undefined ? { parent } : {}), by: args.by, text: cut, at: now })
     d.thread = thread
     d.touchedAt = now
   })
@@ -281,4 +277,18 @@ export async function replyAsked($: Any, ids: string[]): Promise<void> {
     await patchNode($, nodeId, (d, now) => {
       for (const r of d.thread ?? []) if (list.includes(r.id)) r.askedAt = now
     })
+}
+
+/** 정리 담당의 결과를 답글에 반영한다: 요약 제목(title)과, 다듬은 본문(text). 주어진 것만 고친다. */
+export async function replyTidy($: Any, replyId: string, patch: { title?: string; text?: string }): Promise<void> {
+  const title = patch.title?.trim()
+  const text = patch.text?.trim()
+  if (!title && !text) return
+  await patchNode($, view.replyNodeId(replyId), d => {
+    for (const r of d.thread ?? []) {
+      if (r.id !== replyId) continue
+      if (title) r.title = view.shortTitle(title)
+      if (text) r.text = text.length > view.REPLY_MAX ? text.slice(0, view.REPLY_MAX) + '…' : text
+    }
+  })
 }

@@ -14,6 +14,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 HOOKS = os.path.join(ROOT, "hooks")
 STORE = os.path.join("hooks", "lib", "store.ts")
 SESSION = os.path.join("hooks", "lib", "session.ts")
+ORGANIZER = os.path.join("hooks", "lib", "organizer.ts")
 
 
 def sources():
@@ -47,9 +48,22 @@ class StaticGuard(unittest.TestCase):
         self.assertGreaterEqual(len(list(sources())), 8)
 
     def test_no_file_writes_or_processes(self):
-        # 플러그인 모듈은 파일을 쓰지도 프로세스를 띄우지도 네트워크를 타지도 않는다(읽기 $.fs.list/read만).
+        # 플러그인 모듈은 파일을 쓰지도 프로세스를 띄우지도 않는다(읽기 $.fs.list/read만).
         self.assertEqual(self.offenders(r"\$\.fs\s*\.\s*(write|remove|rename|mkdir)\b"), [])
-        self.assertEqual(self.offenders(r"\$\.(process|http)\b"), [])
+        self.assertEqual(self.offenders(r"\$\.process\b"), [])
+
+    def test_network_only_in_organizer_and_only_loopback(self):
+        # 네트워크에 닿는 곳은 정리 담당(organizer.ts)의 로컬 모델 호출 하나뿐이고, 이 컴퓨터 안의 주소만 허용한다.
+        self.assertEqual(self.offenders(r"\$\.http\b", allow=(ORGANIZER,)), [])
+        with open(os.path.join(ROOT, ORGANIZER), encoding="utf-8") as f:
+            src = strip_comments(f.read())
+        calls = len(re.findall(r"\$\.http\s*\.\s*fetch\b", src))
+        self.assertGreaterEqual(calls, 1)
+        # 각 호출 함수는 보내기 전에 isLoopback으로 주소를 검사한다.
+        for fn in re.findall(r"async function (\w+)\([^)]*\)[^{]*\{(?:(?!\nasync function |\nexport async function |\nfunction ).)*?\$\.http\s*\.\s*fetch", src, flags=re.S):
+            body = src[src.index("async function " + fn):]
+            self.assertLess(body.index("isLoopback("), body.index("$.http"), fn)
+        self.assertIn("127\\.0\\.0\\.1|localhost", src)
 
     def test_session_atoms_only_in_session_ts(self):
         self.assertEqual(self.offenders(r"\b(turnAtom|pointerAtom|agentBindAtom|tasksAtom|uiAtom)\b", allow=(SESSION,)), [])
@@ -63,6 +77,7 @@ class StaticGuard(unittest.TestCase):
         self.assertEqual(len(re.findall(r"tool: 'mcp__problem-tree__\w+'", src)), 7)
         self.assertIn("command: 'ptree'", src)
         self.assertIn("requestId: 'problem-tree'", src)
+        self.assertIn("requestId: 'problem-tree-settings'", src)
         self.assertIn("name: 'ptree'", src)
 
 
@@ -75,6 +90,8 @@ class HostScan(unittest.TestCase):
         "$.clock.every", "$.clock.now", "$.command.register", "$.env.get", "$.fs.list", "$.fs.read",
         # $.prompt.submit: 패널에서 단 답글을 Claude에게 보내는 유일한 길(lib/thread.ts의 sendWaiting 하나).
         "$.prompt.submit",
+        # 정리 담당(lib/organizer.ts): Claude는 $.model.complete, 로컬 모델은 $.http.fetch(이 컴퓨터 안 주소만).
+        "$.model.complete", "$.http.fetch",
         "$.session.id", "$.session.root", "$.state.get", "$.state.set",
         "$.store.delete", "$.store.get", "$.store.keys", "$.store.set",
         "$.tool.register", "$.ui.invalidate", "$.ui.open", "$.ui.resolve", "$.ui.toast",

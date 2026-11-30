@@ -499,16 +499,55 @@ export const shortTitle = (text: string): string => {
 /** 트리의 답글 줄에 보일 글: 요약 제목이 있으면 그것, 없으면 글 앞머리. 어느 쪽이든 15자 안으로. */
 export const replyLabel = (r: PtreeReply): string => shortTitle(r.title ?? summaryOf(r.text))
 
+// ---------- 색 구성 ----------
+
+/** work = 작업 중(반짝이는) 표식·제목의 색, done = 완료 표식의 색. 없으면 색 없이 굵기·밑줄로만 가른다. */
+export type Palette = { work?: string; done?: string }
+export function paletteOf(name: string): Palette {
+  if (name === 'colorblind') return { work: '#56B4E9', done: 'subtle' } // 색각 보정: 하늘색(적록 색각에서도 구분되는 Okabe–Ito 색)
+  if (name === 'mono') return {}
+  return { work: 'claude', done: 'subtle' }
+}
+
+// ---------- 정리 담당의 출력 읽기·검사 ----------
+
+/** 정리 담당이 낸 글(`질문요약: … / 답요약: … / 본문:` 꼴)을 읽는다. 못 읽은 칸은 비운다. */
+export function parseOrganized(out: string): { askTitle?: string; title?: string; body?: string } {
+  const text = out.replace(/\r/g, '')
+  const pick = (name: string) => {
+    const m = new RegExp('^[ \\t>*-]*' + name + '[*_]*\\s*[:：][*_]*[ \\t]*(.+)$', 'm').exec(text)
+    return m ? plain(m[1]!).replace(/^["\u201c\u2018'<]+|["\u201d\u2019'>.]+$/g, '').trim() : ''
+  }
+  const askTitle = pick('질문요약')
+  const title = pick('답요약')
+  const at = /^[ \t>*-]*본문[*_]*\s*[:：][*_]*[ \t]*$/m.exec(text)
+  const body = at ? text.slice(at.index + at[0].length).trim() : ''
+  return { ...(askTitle ? { askTitle } : {}), ...(title ? { title } : {}), ...(body ? { body } : {}) }
+}
+
+/** 요약 제목으로 쓸 만한가: 비어 있지 않고, 15자 이내이고, 원문 앞머리를 그대로 베낀 것이 아니다. */
+export function goodTitle(title: string | undefined, source: string): boolean {
+  if (!title) return false
+  const n = [...title].length
+  if (n === 0 || n > REPLY_TITLE_MAX) return false
+  const head = plain(source).replace(/\s+/g, ' ').trim()
+  return !(n >= 8 && head.startsWith(title))
+}
+
+const wordsOf = (text: string): string[] =>
+  plain(text)
+    .split(/\s+/)
+    .map(w => w.replace(/^[•\-*\d.)(\[\]"'“”‘’,:;]+|[.)(\[\]"'“”‘’,:;!?]+$/g, ''))
+    .filter(w => [...w].length >= 2)
+
 /**
- * Claude의 답 한 덩어리를 (내 답글의 요약 / 답의 요약 / 본문)으로 가른다.
- * 첫 줄이 `질문 요약 / 답 요약` 꼴이면 둘로, 아니면 첫 줄 전체가 답의 요약이다. 본문이 없으면 첫 줄이 본문을 겸한다.
+ * 다듬은 본문이 원문의 내용을 지켰나: 원문의 낱말 90% 이상이 그대로 있고, 길이가 1.5배를 넘지 않는다.
+ * 정리 담당은 형식만 고쳐야 한다 — 내용을 빼거나 지어내면 그 본문은 버리고 원문을 둔다.
  */
-export function splitAnswer(text: string): { askTitle?: string; title: string; body: string } {
-  const lines = text.replace(/\r/g, '').split('\n')
-  const first = plain(lines[0] ?? '').trim()
-  const rest = lines.slice(1).join('\n').trim()
-  const cut = first.indexOf(' / ')
-  const askTitle = cut > 0 ? first.slice(0, cut).trim() : undefined
-  const title = (cut > 0 ? first.slice(cut + 3) : first).trim()
-  return { ...(askTitle ? { askTitle } : {}), title: title || first, body: rest !== '' ? rest : title || first }
+export function keepsContent(source: string, tidied: string): boolean {
+  const words = wordsOf(source)
+  if (words.length === 0) return tidied.trim() !== ''
+  const hay = plain(tidied)
+  const kept = words.filter(w => hay.includes(w)).length
+  return kept / words.length >= 0.9 && [...tidied].length <= [...source].length * 1.5 + 80
 }

@@ -12,12 +12,13 @@
 //   adopt:<파일명>        형제 store 파일을 마지막으로 흡수한 지문 {size,mtimeMs,ver}
 //   diag:<세션id>         진단 로그 최근 50건 — 턴 시작 항목은 ptree-watch.py가 박동으로 읽는다
 //   tree:<root>          레거시 v1(통째 트리). migrate가 node: 행으로 바꾸고 지운다
+//   config               환경설정(정리 담당·색 구성). 모든 프로젝트 공통. 형제 store에서는 내 쪽에 없을 때만 가져온다
 // 휘발 사실(도는 중·포인터·백그라운드 작업)은 여기 없다 — session.ts의 세션 atom에만 있다.
 // ★새 종류의 키를 더할 때는 "형제 store와 어떻게 합치는가"(adoptFile)를 같이 정한다 — 식별자마다
 //   store 파일이 따로라, 병합 규칙 없는 영구 키는 식별자가 바뀔 때 고아가 되거나 되살아난다.
 
 import { atom, read, update } from 'claude-code'
-import type { PtreeNode, PtreeNodesCache, PtreeDiag, PtreeReply } from '../../types'
+import type { PtreeNode, PtreeNodesCache, PtreeDiag, PtreeReply, PtreeConfig, PtreeConfigView } from '../../types'
 import { DAY, gcIds } from './view'
 
 const EMPTY_CACHE: PtreeNodesCache = { tree: '', nodes: {}, syncedAt: 0 }
@@ -503,7 +504,13 @@ async function adoptFile(
   }
 
   for (const [k, v] of Object.entries(data)) {
-    if (k.startsWith('link:')) {
+    if (k === CONFIG_KEY) {
+      // 환경설정: 내 쪽에 없을 때만 가져온다(내 설정이 있으면 그것이 이긴다).
+      if (own.has(k) || !v || typeof v !== 'object' || Array.isArray(v)) continue
+      own.add(k)
+      await $.store.set(k, normConfig(v))
+      count++
+    } else if (k.startsWith('link:')) {
       // 내 쪽에 키가 있으면(연결이든 unlink 묘비든) 건드리지 않는다.
       if (typeof v !== 'string' || own.has(k)) continue
       own.add(k)
@@ -589,4 +596,66 @@ export async function diagGc($: Any, ownSid: string): Promise<void> {
   } catch {
     /* 진단 정리 실패는 삼킴 */
   }
+}
+
+// ---------- 환경설정 ----------
+
+const CONFIG_KEY = 'config'
+export const DEFAULT_CONFIG: PtreeConfig = {
+  organizer: 'claude',
+  claudeModel: 'sonnet',
+  localUrl: 'http://127.0.0.1:11434',
+  palette: 'default',
+}
+const configAtom = atom({ plugin: 'problem-tree', key: 'config' } as const, {
+  value: DEFAULT_CONFIG,
+  models: [],
+  note: '',
+} as PtreeConfigView)
+
+const oneOf = <T extends string>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d)
+const text = (v: unknown, d: string, max = 200): string =>
+  typeof v === 'string' && v.trim() !== '' && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v.trim() : d
+
+/** 저장된 값(믿지 않는다)을 알려진 꼴로 고른다. 모르는 값은 기본값으로. */
+export function normConfig(raw: unknown): PtreeConfig {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const cfg: PtreeConfig = {
+    organizer: oneOf(r.organizer, ['claude', 'auto', 'local'] as const, DEFAULT_CONFIG.organizer),
+    claudeModel: text(r.claudeModel, DEFAULT_CONFIG.claudeModel, 80),
+    localUrl: text(r.localUrl, DEFAULT_CONFIG.localUrl),
+    palette: oneOf(r.palette, ['default', 'colorblind', 'mono'] as const, DEFAULT_CONFIG.palette),
+  }
+  const lm = text(r.localModel, '', 120)
+  if (lm) cfg.localModel = lm
+  return cfg
+}
+
+/** store → 세션 복제본(session.start에서). 반환 = 설정 값. */
+export async function loadConfig($: Any): Promise<PtreeConfig> {
+  const value = normConfig(await $.store.get(CONFIG_KEY))
+  await update($, configAtom, (c: PtreeConfigView) => ({ models: c.models ?? [], note: c.note ?? '', value }))
+  return value
+}
+/** 그릴 때 읽는 설정(복제본). */
+export async function readConfig($: Any): Promise<PtreeConfigView> {
+  const c = (await read($, configAtom)) as PtreeConfigView
+  return { value: normConfig(c.value), models: Array.isArray(c.models) ? c.models : [], note: typeof c.note === 'string' ? c.note : '' }
+}
+/** 설정을 고쳐 저장한다(그 키만 읽고 고쳐 쓴다). */
+export function setConfig($: Any, patch: Partial<PtreeConfig>): Promise<PtreeConfig> {
+  return enqueue(async () => {
+    const value = normConfig({ ...normConfig(await $.store.get(CONFIG_KEY)), ...patch })
+    await $.store.set(CONFIG_KEY, value)
+    await update($, configAtom, (c: PtreeConfigView) => ({ models: c.models ?? [], note: c.note ?? '', value }))
+    return value
+  })
+}
+/** 휘발 표시(찾은 로컬 모델 목록·마지막 정리 결과)를 고친다. store에는 쓰지 않는다. */
+export async function setConfigView($: Any, patch: { models?: string[]; note?: string }): Promise<void> {
+  await update($, configAtom, (c: PtreeConfigView) => ({
+    value: c.value ?? DEFAULT_CONFIG,
+    models: patch.models ?? c.models ?? [],
+    note: patch.note ?? c.note ?? '',
+  }))
 }

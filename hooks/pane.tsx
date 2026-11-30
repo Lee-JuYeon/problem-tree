@@ -15,7 +15,7 @@
 //     커서 줄의 위·아래 이웃이 항상 그려진다 — 안 그려지면 ↑↓로 지나갈 수 없다.
 
 import type { PtreeNode, PtreeReply } from '../types'
-import { readCache } from './lib/store'
+import { readCache, readConfig } from './lib/store'
 import { readSession, readUi, uiToggle, uiInputRows, uiDetailPress } from './lib/session'
 import { submitReply } from './lib/thread'
 import * as view from './lib/view'
@@ -39,6 +39,7 @@ export async function renderPane($: any, e: any) {
   const cache = await readCache($)
   const s = await readSession($)
   const ui = await readUi($)
+  const pal = view.paletteOf((await readConfig($)).value.palette)
   const now = await $.clock.now()
   const cols = e.props?.bodyColumns ?? e.viewport?.columns ?? 48
   const nodes = cache.nodes
@@ -152,7 +153,7 @@ export async function renderPane($: any, e: any) {
     const paused = isOpenNode && n.startedAt !== undefined && !litMain && !litBgOnly
 
     const marker = resolved ? '●' : litMain ? mainFrame : litBgOnly ? bgFrame : paused ? '◐' : '○'
-    const markerColor = litMain || litBgOnly ? 'claude' : resolved ? 'subtle' : undefined
+    const markerColor = litMain || litBgOnly ? pal.work : resolved ? pal.done : undefined
     const markerDim = resolved || planned
     const suffix = litMain && bg ? ` +${L.bgOf[n.id]}` : ''
     const isCur = cur === n.id
@@ -176,8 +177,8 @@ export async function renderPane($: any, e: any) {
           dimColor={resolved}
           weight={litMain ? 'semibold' : undefined}
           wrap="truncate-end"
-          color={litMain ? 'claude' : undefined}
-          underline={isCur && lit}
+          color={litMain ? pal.work : undefined}
+          underline={(isCur && lit) || (litMain && pal.work === undefined)}
         >
           {' ' + title}
         </Text>
@@ -256,7 +257,7 @@ export async function renderPane($: any, e: any) {
 
         {head.map(hr => (
           <Box key={hr.key} flexDirection="row" gap={1}>
-            <Text color="claude" weight="semibold">
+            <Text color={pal.work} weight="semibold">
               {hr.text}
             </Text>
           </Box>

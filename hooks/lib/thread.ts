@@ -6,7 +6,8 @@
 import type { PtreeNode, PtreeReply } from '../../types'
 import { loadTree } from './store'
 import { readUi, uiOpen, uiAsked, uiDetailShow } from './session'
-import { replyAdd, replyAsked, focus } from './ops'
+import { replyAdd, replyAsked, replyTidy, focus } from './ops'
+import { organize } from './organizer'
 import * as view from './view'
 
 type Any = any
@@ -57,9 +58,7 @@ export async function sendWaiting($: Any): Promise<number> {
       text:
         `문제트리 패널에서 사용자가 답글 ${ids.length}개를 달았습니다. 각각에 답해 주세요. ` +
         '답마다 줄 맨 앞에 대괄호로 그 답글의 id를 붙이세요(예: [ab12.3] 답 내용). 그 밖의 글은 붙이지 마세요. ' +
-        '답의 첫 줄은 `사용자 답글의 요약 / 내 답의 요약` 꼴로 쓰세요(예: [ab12.3] 입력칸 글 사라짐 / 원인 찾아 고침). ' +
-        '두 요약은 각각 15자 이내의 간단명료한 제목이어야 합니다 — 트리에는 이 요약만 한 줄로 보입니다. ' +
-        '그 다음 줄부터 본문을 쓰세요. 본문은 좁은 패널에서 읽으니 한 덩어리로 잇지 말고 줄을 바꿔 번호나 글머리표로 나누세요.\n\n' +
+        '(요약 제목을 붙이고 글을 다듬는 일은 문제트리의 정리 담당이 따로 합니다 — 답의 내용만 쓰면 됩니다.)\n\n' +
         lines.join('\n'),
     }),
   ).catch(() => undefined)
@@ -101,21 +100,33 @@ export async function attachAnswers($: Any, answer: string): Promise<number> {
   const opened: string[] = []
   const settled: string[] = []
   let last: string | undefined
+  const tidy: { askId: string; answerId: string; answer: string }[] = []
   for (const g of got) {
-    const a = view.splitAnswer(g.text)
-    const r = await replyAdd($, {
-      target: g.id, text: a.body, by: 'claude', onlyIfUnanswered: true, title: a.title, targetTitle: a.askTitle,
-    })
+    const r = await replyAdd($, { target: g.id, text: g.text, by: 'claude', onlyIfUnanswered: true })
     settled.push(g.id)
     if (r.id !== undefined) {
       n++
       opened.push(view.replyNodeId(g.id))
       last = r.id
+      tidy.push({ askId: g.id, answerId: r.id, answer: g.text })
     }
   }
   await uiAsked($, [], settled)
   if (opened.length > 0) await uiOpen($, opened)
   // 방금 달린 답을 입력칸 위 상세 보기에 펼치고 커서도 그 답으로 옮긴다(이어서 쓰는 답글은 그 답 밑에 달린다).
   if (last !== undefined) await uiDetailShow($, last)
+  // 요약 제목과 본문 다듬기는 정리 담당에게 맡긴다. 턴 끝을 붙잡지 않도록 기다리지 않는다 —
+  // 답은 이미 원문 그대로 달려 있고, 정리가 끝나면 제목과 본문이 바뀌어 다시 그려진다.
+  for (const t of tidy) void tidyPair($, t.askId, t.answerId, t.answer).catch(() => undefined)
   return n
+}
+
+/** 답글 한 쌍을 정리 담당에게 넘기고, 돌아온 요약 제목·다듬은 본문을 두 답글에 반영한다. */
+async function tidyPair($: Any, askId: string, answerId: string, answer: string): Promise<void> {
+  const nodes = await loadTree($)
+  const ask = (nodes[view.replyNodeId(askId)]?.thread ?? []).find(r => r.id === askId)
+  if (!ask) return
+  const o = await organize($, ask.text, answer)
+  if (o.askTitle) await replyTidy($, askId, { title: o.askTitle })
+  if (o.title || o.body) await replyTidy($, answerId, { title: o.title, text: o.body })
 }

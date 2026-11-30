@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { boot, start, call, turnStart, nodeIds, nodeOf, mountPane } from './harness'
 import { OPTS, peek } from './peek'
 import * as view from '../hooks/lib/view'
+import { isLoopback } from '../hooks/lib/organizer'
 import type { PtreeNode, PtreeReply } from '../types'
 
 const addId = async ($: any, store: any, title: string): Promise<string> => {
@@ -408,26 +409,142 @@ test('T18: 답글 줄은 노드와 같은 가지 선으로 그린다 — 답글�
   expect(shown.some(t => t === '└─○ ')).toBe(true) // 하위 노드가 가지를 닫는다
 })
 
-test('T19: 답의 첫 줄 `질문 요약 / 답 요약`이 두 답글 줄의 제목이 되고, 제목이 없으면 글 앞 15자를 쓴다', async ($, on) => {
-  expect(view.splitAnswer('질문 요약 / 답 요약\n본문 1\n본문 2')).toEqual({ askTitle: '질문 요약', title: '답 요약', body: '본문 1\n본문 2' })
-  expect(view.splitAnswer('**한 줄뿐인 답**')).toEqual({ title: '한 줄뿐인 답', body: '한 줄뿐인 답' })
+// ---------- 정리 담당(호출 에이전트) ----------
+const ORGANIZED = (ask: string, title: string, body: string) => `질문요약: ${ask}\n답요약: ${title}\n본문:\n${body}`
+/** 정리 담당이 부르는 모델들을 흉내 낸다. claude/local = 그 모델이 낼 글(없으면 실패). 부른 기록을 돌려준다. */
+const models = (on: any, reply: { claude?: string; local?: string }) => {
+  const calls: { who: 'claude' | 'local'; model?: string; url?: string }[] = []
+  on('model.complete', ((_: any, e: any) => {
+    calls.push({ who: 'claude', model: e.model })
+    return { value: reply.claude !== undefined ? { isAnswered: true, text: reply.claude, usage: {} } : { isAnswered: false, reason: 'empty-reply' } }
+  }) as any)
+  on('http.fetch', ((_: any, e: any) => {
+    calls.push({ who: 'local', url: e.url })
+    if (reply.local === undefined) return { value: { status: 500, ok: false, headers: {}, text: '' } }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ choices: [{ message: { content: reply.local } }] }) } }
+  }) as any)
+  return calls
+}
+/** 정리는 턴 끝을 붙잡지 않고 뒤에서 돈다 → 끝날 때까지 잠깐 기다린다. */
+const settle = async (ok: () => boolean) => {
+  for (let i = 0; i < 200 && !ok(); i++) await new Promise(r => (globalThis as any).setTimeout(r, 5))
+}
+const ASK = '입력칸에 글을 길게 쓰면 중간부터 화면에서 사라지는 문제가 있어'
+const ANSWER = '원인을 찾아서 고쳤어. 패널이 다시 그려질 때 입력칸이 비워졌어. 쓰던 글을 기억해 두게 했어.'
+const TIDY = '원인을 찾아서 고쳤어.\n\n1. 패널이 다시 그려질 때 입력칸이 비워졌어.\n2. 쓰던 글을 기억해 두게 했어.'
+const ask1 = async ($: any, store: any) => {
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  await reply($, ASK)
+  await turnStart($, 't1')
+  await done($, `[${a}.1] ${ANSWER}`)
+  return a
+}
+
+test('T19: 정리 담당(기본 = Claude Sonnet)이 두 답글에 15자 요약 제목을 붙이고 본문을 다듬는다 — 메인 Claude에게는 형식을 시키지 않는다', async ($, on) => {
   expect(view.shortTitle('가'.repeat(15))).toBe('가'.repeat(15))
   expect(view.shortTitle('가'.repeat(16))).toBe('가'.repeat(15) + '…')
   const { store } = boot(on)
-  prompts(on)
+  const sent = prompts(on)
+  const calls = models(on, { claude: ORGANIZED('입력칸 글 사라짐', '원인 찾아 고침', TIDY) })
   await start($)
   const a = await addId($, store, '문제A')
   await press($, 'n:' + a)
-  await reply($, '입력칸에 글을 길게 쓰면 중간부터 화면에서 사라지는 문제가 있어')
-  expect(await texts($)).toContain(' 입력칸에 글을 길게 쓰면 중…') // 답이 오기 전: 글 앞 15자(빈칸 포함)
+  await reply($, ASK)
+  expect(await texts($)).toContain(' 입력칸에 글을 길게 쓰면 중…') // 정리 전: 글 앞 15자(빈칸 포함)
+  expect(sent[0]!.includes('요약')).toBe(true) // "요약은 정리 담당이 한다"는 안내뿐
+  expect(sent[0]!.includes('15자')).toBe(false) // 메인 Claude에게 제목·형식을 시키지 않는다
   await turnStart($, 't1')
-  await done($, `[${a}.1] 입력칸 글 사라짐 / 원인 찾아 고침\n1. 원인\n2. 고친 것`)
-  const t = nodeOf(store, a)!.thread!
-  expect(t.map((r: PtreeReply) => [r.id, r.title, r.text])).toEqual([
-    [`${a}.1`, '입력칸 글 사라짐', '입력칸에 글을 길게 쓰면 중간부터 화면에서 사라지는 문제가 있어'],
-    [`${a}.2`, '원인 찾아 고침', '1. 원인\n2. 고친 것'],
+  await done($, `[${a}.1] ${ANSWER}`)
+  await settle(() => nodeOf(store, a)!.thread!.every((r: PtreeReply) => r.title !== undefined))
+  expect(calls).toEqual([{ who: 'claude', model: 'sonnet' }])
+  expect(nodeOf(store, a)!.thread!.map((r: PtreeReply) => [r.id, r.title, r.text])).toEqual([
+    [`${a}.1`, '입력칸 글 사라짐', ASK],
+    [`${a}.2`, '원인 찾아 고침', TIDY],
   ])
   const shown = await texts($)
   expect(shown).toContain(' 입력칸 글 사라짐')
   expect(shown).toContain(' 원인 찾아 고침')
+})
+
+test('T20: 기준에 못 미친 정리 결과는 버린다 — 긴 제목·베낀 제목은 안 쓰고, 내용을 덜어 낸 본문은 원문을 둔다', async ($, on) => {
+  expect(view.goodTitle('입력칸 글 사라짐', ASK)).toBe(true)
+  expect(view.goodTitle('가'.repeat(16), ASK)).toBe(false) // 15자 초과
+  expect(view.goodTitle('입력칸에 글을 길게', ASK)).toBe(false) // 글 앞머리를 그대로 베낌
+  expect(view.goodTitle('', ASK)).toBe(false)
+  expect(view.keepsContent(ANSWER, TIDY)).toBe(true)
+  expect(view.keepsContent(ANSWER, '원인을 찾아서 고쳤어.')).toBe(false) // 내용을 덜어 냄
+  expect(view.parseOrganized('- **질문요약**: "가나다"\n답요약： 라마바.\n본문:\n한 줄')).toEqual({ askTitle: '가나다', title: '라마바', body: '한 줄' })
+  const { store } = boot(on)
+  prompts(on)
+  models(on, { claude: ORGANIZED('입력칸에 글을 길게 쓰면 중간부터 사라짐', '원인 찾아 고침', '고쳤어.') })
+  await start($)
+  const a = await ask1($, store)
+  await settle(() => nodeOf(store, a)!.thread![1]!.title !== undefined)
+  const t = nodeOf(store, a)!.thread!
+  expect(t[0]!.title).toBeUndefined() // 15자를 넘긴 제목은 안 쓴다
+  expect(t[1]!.title).toBe('원인 찾아 고침')
+  expect(t[1]!.text).toBe(ANSWER) // 내용을 덜어 낸 본문은 버리고 원문 그대로
+})
+
+test('T21: 정리 담당 설정 — 로컬 먼저(기준 미달이면 Claude) / 로컬만 / 이 컴퓨터 밖 주소로는 안 보낸다', async ($, on) => {
+  expect(isLoopback('http://127.0.0.1:11434')).toBe(true)
+  expect(isLoopback('http://localhost:8080/')).toBe(true)
+  expect(isLoopback('http://[::1]:8080')).toBe(true)
+  expect(isLoopback('https://api.example.com')).toBe(false)
+  expect(isLoopback('http://127.0.0.1.evil.com')).toBe(false)
+  expect(isLoopback('http://localhost@evil.com')).toBe(false)
+  const good = ORGANIZED('입력칸 글 사라짐', '원인 찾아 고침', TIDY)
+  const run = async (config: Record<string, unknown>, reply: { claude?: string; local?: string }) => {
+    const { store } = boot(on, { config })
+    prompts(on)
+    const calls = models(on, reply)
+    await start($)
+    const a = await ask1($, store)
+    await settle(() => calls.length >= 1 && nodeOf(store, a)!.thread![1]!.title !== undefined)
+    await new Promise(r => (globalThis as any).setTimeout(r, 20))
+    return { who: calls.map(c => c.who), t: nodeOf(store, a)!.thread! as PtreeReply[] }
+  }
+  const local = { localUrl: 'http://127.0.0.1:11434', localModel: 'gemma' }
+  // 로컬 먼저: 로컬이 기준에 맞으면 Claude를 부르지 않는다.
+  const r = await run({ organizer: 'auto', ...local }, { local: good, claude: good })
+  expect(r.who).toEqual(['local'])
+  expect(r.t[0]!.title).toBe('입력칸 글 사라짐')
+})
+
+test('T22: 로컬이 기준 미달이면 Claude가 다시 한다(로컬 먼저) — 로컬만이면 쓸 수 있는 칸만 쓴다', async ($, on) => {
+  const good = ORGANIZED('입력칸 글 사라짐', '원인 찾아 고침', TIDY)
+  const bad = ORGANIZED('가'.repeat(20), '로컬이 붙인 제목', TIDY)
+  const { store } = boot(on, { config: { organizer: 'auto', localUrl: 'http://127.0.0.1:11434', localModel: 'gemma' } })
+  prompts(on)
+  const calls = models(on, { local: bad, claude: good })
+  await start($)
+  const a = await ask1($, store)
+  await settle(() => nodeOf(store, a)!.thread![0]!.title !== undefined)
+  expect(calls.map(c => c.who)).toEqual(['local', 'claude'])
+  expect(nodeOf(store, a)!.thread!.map((r: PtreeReply) => r.title)).toEqual(['입력칸 글 사라짐', '원인 찾아 고침'])
+})
+
+test('T23: 로컬만 — 기준 미달이어도 Claude를 부르지 않고, 이 컴퓨터 밖 주소면 아예 보내지 않는다', async ($, on) => {
+  const bad = ORGANIZED('가'.repeat(20), '로컬이 붙인 제목', TIDY)
+  const { store } = boot(on, { config: { organizer: 'local', localUrl: 'http://127.0.0.1:11434', localModel: 'gemma' } })
+  prompts(on)
+  const calls = models(on, { local: bad, claude: 'x' })
+  await start($)
+  const a = await ask1($, store)
+  await settle(() => nodeOf(store, a)!.thread![1]!.title !== undefined)
+  expect(calls.map(c => c.who)).toEqual(['local'])
+  expect(nodeOf(store, a)!.thread!.map((r: PtreeReply) => r.title)).toEqual([undefined, '로컬이 붙인 제목'])
+})
+
+test('T24: 저장된 주소가 이 컴퓨터 밖이면 로컬 호출을 하지 않는다', async ($, on) => {
+  const { store } = boot(on, { config: { organizer: 'local', localUrl: 'https://api.example.com', localModel: 'gemma' } })
+  prompts(on)
+  const calls = models(on, { local: 'x', claude: 'x' })
+  await start($)
+  const a = await ask1($, store)
+  await new Promise(r => (globalThis as any).setTimeout(r, 60))
+  expect(calls).toEqual([])
+  expect(nodeOf(store, a)!.thread![1]!.title).toBeUndefined()
+  expect(nodeOf(store, a)!.thread![1]!.text).toBe(ANSWER)
 })

@@ -4,7 +4,7 @@
 // 여기서는 store/session atom을 직접 건드리지 않는다(가드 가·나).
 
 import type { Register, Timer } from 'claude-code'
-import { readCache, loadTree, migrate, gc, diagPush, diagGc, adoptSiblings } from './lib/store'
+import { readCache, loadTree, migrate, gc, diagPush, diagGc, adoptSiblings, loadConfig } from './lib/store'
 import {
   ensureSession, tasksReplace, ensureCutoff, turnStart, turnEnd, taskDrop,
   readSession, bindAgent, taskProvisional, uiCursor,
@@ -13,6 +13,7 @@ import { attachAnswers } from './lib/thread'
 import { TOOLS, runTool, type ToolName } from './lib/tools'
 import { ARGUMENT_HINT, runCommand } from './lib/command'
 import { PANE_OPEN, renderPane } from './pane'
+import { SETTINGS_OPEN, renderSettings } from './settings'
 import * as view from './lib/view'
 
 const STALE_TICK_MS = 3_600_000 // "paused Nd" 일수 갱신용 다시 그리기 주기
@@ -102,6 +103,9 @@ export const register: Register = on => {
     await migrate($)
     await gc($)
     await loadTree($)
+    await loadConfig($)
+    // 탭 둘: 환경설정을 먼저 열고 문제트리를 나중에 열어, 문제트리가 보이는 탭이 되게 한다.
+    void $.ui.open(SETTINGS_OPEN)
     void $.ui.open(PANE_OPEN)
     // stale 일수 갱신용 느린 주기(1시간). 모듈 변수로 1개만 — 재시작마다 타이머가 쌓이지 않게.
     // current 애니메이션 타이머는 ensureTimer가 따로 켠다.
@@ -227,6 +231,11 @@ export const register: Register = on => {
   //   읽어 색인하므로(`claude plugin validate`의 hooks 줄), 상수·루프로 돌리면 `tool=?`가 되어 못 읽는다.
   on('command.run', { command: 'ptree' }, async ($, e) => {
     await ensureSession($)
+    // `/ptree settings`(또는 `설정`)는 환경설정 탭을 앞으로 가져온다. 그 밖에는 문제트리 탭.
+    if (/^(settings|설정)\s*$/.test((e.args ?? '').trim())) {
+      void $.ui.open(SETTINGS_OPEN)
+      return { text: '환경설정 탭을 열었습니다.' }
+    }
     void $.ui.open(PANE_OPEN)
     const out = await runCommand($, e.args ?? '')
     await afterWrite($)
@@ -244,6 +253,7 @@ export const register: Register = on => {
 
   // ---------- pane ----------
   on('ui.render', { component: 'Pane', requestId: 'problem-tree' }, ($, e) => renderPane($, e))
+  on('ui.render', { component: 'Pane', requestId: 'problem-tree-settings' }, ($, e) => renderSettings($, e))
   // 커서(포커스 링)가 놓인 노드·답글을 기억한다 = 답글이 달릴 곳. 입력칸으로 옮겨 가도 유지된다.
   on('ui.focus', async ($, e, next) => {
     try {

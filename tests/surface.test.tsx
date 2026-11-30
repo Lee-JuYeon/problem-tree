@@ -34,7 +34,11 @@ test('S1: session.start가 등록하는 표면 — 커맨드 1개·도구 7개·
     ['move_problem', false, 'nodeId', 'nodeId,newParentId'],
   ])
   expect(store.tools.every(t => typeof t.description === 'string' && t.description.length > 10)).toBe(true)
-  expect(store.opens).toEqual([{ id: 'problem-tree', title: '문제트리', columns: 48 }])
+  // 탭 둘: 환경설정을 먼저, 문제트리를 나중에 연다(문제트리가 보이는 탭).
+  expect(store.opens).toEqual([
+    { id: 'problem-tree-settings', title: '환경설정', columns: 48 },
+    { id: 'problem-tree', title: '문제트리', columns: 48 },
+  ])
 })
 
 test('S2: MCP 도구가 돌려주는 문구(성공·거부 전부)', async ($, on) => {
@@ -106,7 +110,7 @@ test('S3: /ptree 커맨드가 돌려주는 문구', async ($, on) => {
   expect(await cmd($, `link ${ROOT}`)).toBe('거부: 대상이 현재 root와 같음')
   expect(await cmd($, 'link /elsewhere')).toBe('거부: 현재 트리에 노드가 있어 link 불가')
   expect(await cmd($, 'unlink')).toBe('unlink')
-  expect(store.opens.length).toBe(1 + 20) // session.start 1 + 커맨드마다 패널 열기
+  expect(store.opens.length).toBe(2 + 20) // session.start 2(환경설정·문제트리) + 커맨드마다 패널 열기
 })
 
 test('S4: 패널이 그리는 줄(빈 트리·가지·마커·머리줄)', async ($, on) => {

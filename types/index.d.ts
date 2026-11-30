@@ -66,6 +66,22 @@ export type PtreeAgentBind = { sid: string; map: Record<string, string> }
 export type PtreeTaskSource = 'snapshot' | 'provisional'
 export type PtreeTask = { type: string; node?: string; source: PtreeTaskSource }
 export type PtreeRunningTasks = { sid: string; map: Record<string, PtreeTask> }
+
+/**
+ * 환경설정(영속, store 키 `config` — 모든 프로젝트 공통).
+ * organizer = 글을 정리하는 담당(요약 제목·본문 다듬기)을 누가 하나:
+ *   'claude' 항상 Claude / 'auto' 로컬 모델이 기준에 맞으면 로컬, 아니면 Claude / 'local' 항상 로컬(기준 미달이어도).
+ * palette = 색 구성: 'default' / 'colorblind'(색각 보정: 파랑 계열) / 'mono'(색 없이 굵기·밑줄만).
+ */
+export type PtreeConfig = {
+  organizer: 'claude' | 'auto' | 'local'
+  claudeModel: string
+  localUrl: string
+  localModel?: string
+  palette: 'default' | 'colorblind' | 'mono'
+}
+/** 설정의 세션 복제본 + 휘발 표시(찾은 로컬 모델 목록, 마지막 정리 결과 한 줄). */
+export type PtreeConfigView = { value: PtreeConfig; models: string[]; note: string }
 /**
  * 패널 화면 상태(휘발): open = 펼친 노드·답글 id, cur = 커서가 마지막으로 놓인 노드·답글 id(답글이 달릴 곳),
  * asked = 이 세션이 Claude에게 보내고 답을 기다리는 답글 id(이 목록에 있는 id의 답만 받아 붙인다),
@@ -107,6 +123,7 @@ declare module 'claude-code' {
       agentBind: PtreeAgentBind
       runningTasks: PtreeRunningTasks
       ui: PtreeUi
+      config: PtreeConfigView
     }
   }
 

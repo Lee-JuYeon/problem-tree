@@ -126,8 +126,8 @@ test('마: 이벤트별 세션 쓰기 테이블이 (c)와 일치(전 이벤트)'
   }
   const eq = (got: string[], want: string[]) => expect(got).toEqual([...want].sort())
 
-  // session.start(새 sid) → resetAll(turn·pointer·agentBind·runningTasks·ui) + nodes(migrate/gc/loadTree) + 진단(reset·sstart)
-  eq(await writesOf(() => start($)), ['agentBind', 'nodes', 'pointer', 'runningTasks', 'store:diag', 'turn', 'ui'])
+  // session.start(새 sid) → resetAll(turn·pointer·agentBind·runningTasks·ui) + nodes(migrate/gc/loadTree) + config(loadConfig) + 진단(reset·sstart)
+  eq(await writesOf(() => start($)), ['agentBind', 'config', 'nodes', 'pointer', 'runningTasks', 'store:diag', 'turn', 'ui'])
 
   const x = await addId($, b.store, 'X')
   // 메인 turn.start → turn(replace) + nodes(loadTree) + 진단(start)

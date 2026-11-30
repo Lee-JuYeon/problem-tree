@@ -472,7 +472,7 @@ test('C12: store가 가득 차 삭제 기록을 못 써도 GC와 세션 시작�
   }
   await start($)
   expect(nodeIds(store)).toEqual([]) // GC는 됐다
-  expect(store.opens.length).toBe(1) // 패널도 열렸다
+  expect(store.opens.length).toBe(2) // 패널(환경설정·문제트리)도 열렸다
   expect((store.map.get('diag:s1') as any[]).some(d => d.ev === 'sstart')).toBe(true) // 끝까지 갔다
 })
 
