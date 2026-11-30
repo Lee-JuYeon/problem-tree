@@ -303,3 +303,83 @@ test('T14: 작업 중인 노드는 커서가 놓여도 반짝이는 표식을 �
   expect(lit.some(t => t.includes(view.CURSOR))).toBe(false)
   expect(lit.some(t => /^[○◐●] $/.test(t))).toBe(true)
 })
+
+test('T15: 상세 보기용 줄 접기 — 띄어쓰기에서 끊고, 목록의 이어지는 줄은 글머리표 뒤에 맞춘다', () => {
+  expect(view.wrapText('가나 다라 마바 사아', 10)).toEqual(['가나 다라', '마바 사아'])
+  expect(view.wrapText('• 가나 다라 마바 사아', 12)).toEqual(['• 가나 다라', '  마바 사아'])
+  expect(view.wrapText('1. abc def ghi', 9)).toEqual(['1. abc', '   def', '   ghi'])
+  expect(view.wrapText('문단1\n\n\n문단2', 20)).toEqual(['문단1', '', '문단2'])
+  expect(view.wrapText('abcdefghijklmn', 6)).toEqual(['abcdef', 'ghijkl', 'mn']) // 폭보다 긴 낱말만 중간에서 자른다
+  expect(view.summaryOf('\n**요약 한 줄**\n- 본문')).toBe('요약 한 줄')
+  expect(view.summaryOf('- 첫 항목\n둘째')).toBe('첫 항목')
+})
+
+test('T16: 답글은 트리에 한 줄 요약으로만 보이고, 그 줄에서 Enter를 누르면 전문이 입력칸 위에 펼쳐진다(쪽 넘김 → 닫힘)', async ($, on) => {
+  const { store } = boot(on)
+  prompts(on)
+  await start($)
+  const a = await addId($, store, '문제A')
+  await press($, 'n:' + a)
+  await reply($, '물음')
+  await turnStart($, 't1')
+  const body = Array.from({ length: 40 }, (_, i) => `${i + 1}. 본문 ${i + 1}째 줄`).join('\n')
+  await done($, `[${a}.1] 한 줄 요약\n${body}`)
+  // 새 답은 상세 보기에 바로 펼쳐진다: 트리에는 요약 한 줄, 상세에는 본문.
+  let shown = await texts($)
+  expect(shown).toContain('한 줄 요약')
+  expect(shown.some(t => t.includes('✨ Claude의 답') && t.includes('1/'))).toBe(true)
+  expect(shown).toContain('1. 본문 1째 줄')
+  expect(shown).not.toContain('40. 본문 40째 줄') // 한 쪽에 다 안 들어간다
+  // 입력칸과 트리는 그대로 있다.
+  const ui = await mountPane($)
+  expect(await ui.find({ type: 'Input' } as any)).toBeDefined()
+  const keys = (await ui.findAll({ type: 'Button' } as any)).map((b: any) => b.key)
+  await ui.unmount()
+  expect(keys).toContain('n:' + a)
+  expect(keys).toContain('r:' + `${a}.2`)
+  // 같은 줄에서 Enter를 거듭 누르면 끝 쪽까지 넘어가고, 그 다음엔 닫힌다.
+  let sawLast = false
+  for (let i = 0; i < 12; i++) {
+    await press($, 'r:' + `${a}.2`)
+    shown = await texts($)
+    if (shown.includes('40. 본문 40째 줄')) sawLast = true
+    if (!shown.some(t => t.includes('✨ Claude의 답'))) break
+  }
+  expect(sawLast).toBe(true)
+  expect(shown.some(t => t.includes('✨ Claude의 답'))).toBe(false) // 닫혔다
+  expect(shown).toContain('한 줄 요약') // 트리의 요약 줄은 남는다
+  // 내 답글 줄에서 Enter: 내 글이 펼쳐진다.
+  await press($, 'r:' + `${a}.1`)
+  expect((await texts($)).some(t => t.includes('👤 내 답글'))).toBe(true)
+})
+
+test('T17: 상세 보기를 펼친 채로도 긴 트리를 위아래로 끝까지 지나갈 수 있다', async ($, on) => {
+  const bt = boot(on)
+  const { store } = bt
+  prompts(on)
+  await start($)
+  const ids: string[] = []
+  for (let i = 0; i < 25; i++) {
+    ids.push(await addId($, store, '문제' + i))
+    await bt.clock.advance(1000)
+  }
+  await press($, 'n:' + ids[3]!)
+  await reply($, '가'.repeat(600))
+  await press($, 'r:' + `${ids[3]}.1`) // 긴 답글을 상세 보기에
+  expect((await texts($)).some(t => t.includes('👤 내 답글'))).toBe(true)
+  // 줄 순서: 노드 0~3, 그 답글, 노드 4~24. 커서를 어느 노드에 두든 바로 위·아래 줄의 버튼이 그려져 있어야 한다.
+  const order = ['n:' + ids[0], 'n:' + ids[1], 'n:' + ids[2], 'n:' + ids[3], 'r:' + `${ids[3]}.1`, ...ids.slice(4).map(x => 'n:' + x)]
+  // 커서는 지금 답글 줄(4번째)에 있다. 사람이 ↑↓로 가듯 이웃 줄로만 옮긴다: 끝까지 내려갔다가 맨 위까지 올라온다.
+  // 이웃 줄의 버튼이 안 그려져 있으면 press가 실패한다 = 그 줄을 지나갈 수 없다는 뜻.
+  const visit = [...order.slice(5), ...order.slice(0, order.length - 1).reverse()]
+  for (const key of visit) {
+    await press($, key) // 커서를 그 줄로
+    if (key.startsWith('n:')) await press($, key) // 노드는 한 번 더 눌러 펼침 상태를 되돌린다(커서는 그대로)
+    const at = order.indexOf(key)
+    const ui = await mountPane($)
+    const keys = (await ui.findAll({ type: 'Button' } as any)).map((b: any) => b.key)
+    await ui.unmount()
+    if (at > 0) expect(keys, `${key} 위`).toContain(order[at - 1])
+    if (at + 1 < order.length) expect(keys, `${key} 아래`).toContain(order[at + 1])
+  }
+})

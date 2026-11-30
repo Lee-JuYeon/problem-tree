@@ -162,3 +162,20 @@ export async function uiInputRows($: Any, rows: number): Promise<void> {
   if (((await read($, uiAtom)) as PtreeUi).inputRows === rows) return
   await uiWrite($, u => (u.inputRows === rows ? u : { ...u, inputRows: rows }))
 }
+/**
+ * 답글 줄에서 Enter: 그 답글을 상세 보기에 펼친다. 이미 펼친 답글이면 다음 쪽으로, 마지막 쪽이면 닫는다.
+ * pages = 지금 상세 보기의 쪽 수(그리는 쪽이 계산해 넘긴다). 그 줄이 커서(답글이 달릴 곳)가 된다.
+ */
+export async function uiDetailPress($: Any, id: string, pages: number): Promise<void> {
+  await uiWrite($, u => {
+    const d = u.detail
+    if (d?.id !== id) return { ...u, cur: id, detail: { id, page: 0 } }
+    if (d.page + 1 < pages) return { ...u, cur: id, detail: { id, page: d.page + 1 } }
+    const { detail: _closed, ...rest } = u
+    return { ...rest, cur: id }
+  })
+}
+/** 그 답글을 상세 보기 첫 쪽에 펼친다(새로 달린 답을 바로 보여 줄 때). */
+export async function uiDetailShow($: Any, id: string): Promise<void> {
+  await uiWrite($, u => ({ ...u, cur: id, detail: { id, page: 0 } }))
+}

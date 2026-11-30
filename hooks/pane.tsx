@@ -1,17 +1,22 @@
 // (b) PANE — 패널 그리기. 그리는 동안은 읽기만 한다(캐시 복제본·세션 뷰·시계) — 영속/세션 쓰기 0(가드 마).
 // 무엇을 어떻게 표시할지(숨김·레이아웃·불)는 view의 순수함수가 정하고, 여기는 그것을 줄로 옮길 뿐이다.
-// 쓰기는 사람이 누른 키의 핸들러에서만 일어난다: Enter(펼침·접힘) → session.uiToggle, 입력칸 Enter → thread.submitReply.
+// 쓰기는 사람이 누른 키의 핸들러에서만 일어난다: 노드 줄 Enter → session.uiToggle, 답글 줄 Enter →
+// session.uiDetailPress, 입력칸 Enter → thread.submitReply.
 //
-// 화면:
-//   · 줄 맨 왼쪽 한 칸이 그 줄의 버튼이다(↑↓로 옮겨 다니고 Enter로 펼치고 접는다). 엔진이 포커스된 버튼을
-//     반전시키므로, 버튼을 한 칸짜리 점으로 두어 줄 전체가 뒤집히지 않게 한다.
+// 화면(위에서 아래로):
+//   ① 트리  — 노드 한 줄씩. 펼친 노드 아래에 메모와 문답(답글마다 한 줄 요약, 답글의 답글은 한 단 더 들여서).
+//   ② 상세  — 답글 줄에서 Enter를 누르면 그 답글의 전문이 여기(입력칸 바로 위)에 패널 폭 그대로 펼쳐진다.
+//             길면 쪽으로 나뉘고, 같은 줄에서 Enter를 또 누르면 다음 쪽 → 마지막 쪽 뒤에는 닫힌다.
+//   ③ 입력칸 — 패널 바닥에 하나. 쓰는 글 길이만큼 키가 자란다.
+//   · 줄 맨 왼쪽 한 칸이 그 줄의 버튼이다(↑↓로 옮겨 다닌다). 엔진이 포커스된 버튼을 반전시키므로
+//     버튼을 한 칸짜리 빈 글자로 두어 줄 전체가 뒤집히지 않게 한다.
 //   · 커서가 마지막으로 놓인 줄은 표식이 ▶️로 바뀐다 = 답글이 달릴 곳.
-//   · 펼친 노드 아래에 메모와 문답 스레드(답글 = 하위 줄, 답글의 답글 = 그 하위 줄)가 나온다.
-//   · 답글 입력칸은 패널 맨 아래에 하나. 트리가 길면 커서 주변만 그리고 위아래 남은 수를 적는다.
+//   · 트리가 길면 커서 주변만 그리고 위아래 남은 수를 적는다. 줄은 전부 한 줄 높이(메모만 memoLines줄)라
+//     커서 줄의 위·아래 이웃이 항상 그려진다 — 안 그려지면 ↑↓로 지나갈 수 없다.
 
 import type { PtreeNode, PtreeReply } from '../types'
 import { readCache } from './lib/store'
-import { readSession, readUi, uiToggle, uiInputRows } from './lib/session'
+import { readSession, readUi, uiToggle, uiInputRows, uiDetailPress } from './lib/session'
 import { submitReply } from './lib/thread'
 import * as view from './lib/view'
 
@@ -20,12 +25,8 @@ export const PANE_OPEN = { id: 'problem-tree', title: '문제트리', columns: 4
 
 /** 답글 입력칸의 테두리가 차지하는 줄 수 */
 const INPUT_FRAME = 2
-/** 접힌 답글이 보여 주는 글자 수 */
-const REPLY_PEEK = 26
-// 창 불변식: 커서가 놓인 줄과, 그 위·아래로 가장 가까운 "커서가 갈 수 있는 줄"은 항상 그려진다
-// (안 그려지면 ↑↓로 그 줄을 지나갈 수 없다). 그래서 줄 높이를 묶는다:
-//   커서가 없는 펼친 답글 = openLines줄, 메모 = memoLines줄(좁으면 안 그림), 커서가 놓인 답글 = 남는 만큼.
-// 커서 줄과 이웃 사이에 낄 수 있는 것은 메모 하나뿐이므로 위·아래로 각각 (메모 + 이웃 openLines줄)을 남기면 된다.
+/** 문답의 들여쓰기는 이 단계까지만 깊어진다(더 깊은 답글은 같은 자리에 이어 쌓는다 — 폭을 지키려고) */
+const INDENT_MAX = 3
 
 // 답글 입력칸에 지금 쓰고 있는 글. 화면 상태(atom)가 아니라 모듈 변수다: 글자마다 다시 그리지 않으려는 것.
 // 패널은 애니메이션 때문에 주기적으로 다시 그려지는데, 그때 입력칸에 이 값을 돌려줘야 쓰던 글이 화면에서 사라지지 않는다.
@@ -58,72 +59,79 @@ export async function renderPane($: any, e: any) {
   if (L.headBg > 0) head.push({ key: 'head-bg', text: `${bgFrame} 백그라운드 ${L.headBg} · 미지정` })
 
   // 패널이 보여 줄 수 있는 줄 수. 옆에 붙은(dock) 패널은 그 높이를 다 쓰고 입력칸을 바닥에 고정한다.
-  // 아래에 작게 뜬(inline) 패널은 높이를 강제하지 않고, 자리가 모자라면 입력칸을 접는다.
+  // 아래에 작게 뜬(inline) 패널은 높이를 강제하지 않고, 자리가 모자라면 입력칸부터 접는다.
   const docked = e.props?.placement !== 'inline'
   const bodyRows: number | undefined =
     e.props?.scroll?.bodyRows ?? (e.viewport?.rows !== undefined ? e.viewport.rows - 6 : undefined)
   const total = bodyRows !== undefined ? Math.max(3, bodyRows) : undefined
-  // 자리가 모자라면 입력칸부터 접고, 그래도 모자라면 ↑↓ 남은 수 표시를 뺀다.
   const showInput = total === undefined || total - head.length >= view.INPUT_MIN + INPUT_FRAME + 5
   // 입력칸은 쓰는 글 길이만큼 키가 자란다(기본 2줄). 트리에 최소 5줄은 남긴다.
   const inputMax =
     total === undefined ? view.INPUT_MAX : Math.max(view.INPUT_MIN, Math.min(view.INPUT_MAX, total - head.length - INPUT_FRAME - 5))
   const inputRows = Math.max(view.INPUT_MIN, Math.min(inputMax, ui.inputRows ?? view.INPUT_MIN))
   const inputWidth = Math.max(8, cols - 4)
-  const room =
-    total !== undefined ? Math.max(1, total - head.length - (showInput ? inputRows + INPUT_FRAME : 0)) : undefined
+  /** 트리와 상세 보기가 나눠 쓰는 줄 수 */
+  const avail = total !== undefined ? Math.max(1, total - head.length - (showInput ? inputRows + INPUT_FRAME : 0)) : undefined
+
+  // ② 상세 보기: 펼친 답글의 전문을 패널 폭 그대로. 트리에 최소 5줄(좁으면 3줄)은 남기고 나머지를 쓴다.
+  const detailReply: PtreeReply | undefined = (() => {
+    const id = ui.detail?.id
+    if (id === undefined) return undefined
+    const n = nodes[view.replyNodeId(id)]
+    return n && n.status !== 'removed' ? (n.thread ?? []).find((r: PtreeReply) => r.id === id) : undefined
+  })()
+  const detailAll = detailReply ? view.wrapText(view.plain(detailReply.text), Math.max(8, cols - 2)) : []
+  /** 상세 보기 한 쪽에 들어가는 글 줄 수(머리줄 1줄 제외). 0 = 자리가 없어 못 편다 */
+  const pageSize =
+    !detailReply ? 0 : avail === undefined ? detailAll.length : Math.max(0, Math.min(detailAll.length, avail - (avail >= 12 ? 5 : 3) - 1))
+  const pages = pageSize > 0 ? Math.max(1, Math.ceil(detailAll.length / pageSize)) : 1
+  const page = Math.min(ui.detail?.page ?? 0, pages - 1)
+  const detailLines = pageSize > 0 ? detailAll.slice(page * pageSize, (page + 1) * pageSize) : []
+  const detailRows = detailLines.length > 0 ? detailLines.length + 1 : 0
+
+  const room = avail !== undefined ? Math.max(1, avail - detailRows) : undefined
   const showHints = room === undefined || room >= 5
   /** 트리 줄에 쓸 수 있는 줄 수 */
   const budget = room !== undefined ? Math.max(1, room - (showHints ? 2 : 0)) : undefined
   /** 메모가 차지하는 줄 수(0 = 좁아서 안 그림) */
   const memoLines = budget === undefined ? 3 : budget >= 10 ? 2 : budget >= 5 ? 1 : 0
-  /** 커서가 없는 펼친 답글이 보여 주는 줄 수 */
-  const openLines = budget === undefined || budget >= 30 ? 6 : budget >= 20 ? 3 : 1
-  /** 커서가 놓인 답글이 쓸 수 있는 줄 수: 위·아래로 (메모 + 이웃)씩을 남긴 나머지 */
-  const curLines = budget === undefined ? 40 : Math.max(1, budget - 2 * (memoLines + openLines))
 
   const lines: Line[] = []
   const put = (el: unknown, h: number, id?: string) => lines.push({ el, h, id })
   /** 줄 맨 왼쪽의 한 칸짜리 버튼. 글자가 빈 점자라 평소에도, 포커스돼도 아무것도 안 보인다. */
-  const gutter = (key: string, id: string) => (
-    <Button key={key} plain onPress={() => uiToggle($, id)}>
+  const gutter = (key: string, onPress: () => Promise<void>) => (
+    <Button key={key} plain onPress={onPress}>
       <Text color="inverseText">{view.GUTTER}</Text>
     </Button>
   )
 
-  // 문답 스레드: parent 밑의 답글들을 한 단계 들여 그린다.
-  const thread = (n: PtreeNode, parent: string | undefined, pad: string) => {
+  // 문답 스레드: 답글마다 한 줄 요약. 답글의 답글은 한 단 더 들인다(INDENT_MAX 단까지).
+  const thread = (n: PtreeNode, parent: string | undefined, pad: string, depth: number) => {
     const all = n.thread ?? []
     const waiting = new Set(view.waitingReplies(n).map(r => r.id))
     const kids = all.filter((r: PtreeReply) => r.parent === parent).sort((a: PtreeReply, b: PtreeReply) => a.at - b.at)
     for (const r of kids) {
-      const isOpen = open.has(r.id)
-      // 펼친 답글은 글의 줄바꿈(문단·번호 목록)을 살려 여러 줄로 그린다. 다만 줄 수는 묶는다:
-      // 한 답글이 창을 다 차지하면 이웃 줄이 안 그려져 ↑↓로 지나갈 수 없게 된다.
-      const width = Math.max(8, cols - view.cells(pad) - 7)
       const mark = waiting.has(r.id) ? ' ' + (view.isFreshWait(r, now) ? sand : view.SAND_FRAMES[0]) : ''
-      const shown = isOpen
-        ? view.wrapLines(view.plain(r.text), width - (mark ? 3 : 0), cur === r.id ? curLines : openLines)
-        : [view.clip(view.plain(r.text), Math.min(REPLY_PEEK * 2, width - (mark ? 3 : 0)))]
+      const shownHere = detailReply?.id === r.id && detailRows > 0
+      const width = Math.max(6, cols - view.cells(pad) - 7 - view.cells(mark))
       put(
         <Box key={'row:' + r.id} flexDirection="row">
           <Box flexDirection="row" flexShrink={0}>
-            {gutter('r:' + r.id, r.id)}
+            {gutter('r:' + r.id, () => uiDetailPress($, r.id, shownHere ? pages : 1))}
             <Text wrap="truncate-end">
               {pad}
               {cur === r.id ? view.CURSOR : '↳ '} {r.by === 'user' ? '👤' : '✨'}{' '}
             </Text>
           </Box>
-          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
-            {shown.map((line, k) => (
-              <Text wrap="truncate-end">{(line === '' ? ' ' : line) + (k === shown.length - 1 ? mark : '')}</Text>
-            ))}
-          </Box>
+          <Text wrap="truncate-end" underline={shownHere}>
+            {view.clip(view.summaryOf(r.text), width)}
+          </Text>
+          {mark ? <Text>{mark}</Text> : null}
         </Box>,
-        shown.length,
+        1,
         r.id,
       )
-      if (isOpen) thread(n, r.id, pad + '  ')
+      thread(n, r.id, depth < INDENT_MAX ? pad + '  ' : pad, depth + 1)
     }
   }
 
@@ -154,7 +162,7 @@ export async function renderPane($: any, e: any) {
     put(
       <Box key={n.id} flexDirection="row">
         <Box flexDirection="row" flexShrink={0}>
-          {gutter('n:' + n.id, n.id)}
+          {gutter('n:' + n.id, () => uiToggle($, n.id))}
           <Text color={markerColor} dimColor={markerDim && !isCur} weight={litMain ? 'semibold' : undefined}>
             {`${branch}${isCur && !lit ? view.CURSOR : marker + ' '}`}
           </Text>
@@ -189,7 +197,7 @@ export async function renderPane($: any, e: any) {
           Math.min(memoLines, view.linesAt(memo, width)),
         )
       }
-      thread(n, undefined, pad)
+      thread(n, undefined, pad, 1)
     }
   }
 
@@ -253,6 +261,16 @@ export async function renderPane($: any, e: any) {
         {lines.slice(from, to).map(r => r.el)}
         {showHints && under > 0 && <Text dimColor>{'↓ ' + under}</Text>}
       </Box>
+      {detailReply && detailRows > 0 && (
+        <Box flexDirection="column" flexShrink={0}>
+          <Text dimColor wrap="truncate-end">
+            {'── ' + (detailReply.by === 'user' ? '👤 내 답글' : '✨ Claude의 답') + (pages > 1 ? ` · ${page + 1}/${pages}쪽 (Enter: 다음 쪽)` : ' (Enter: 닫기)') + ' ──'}
+          </Text>
+          {detailLines.map(line => (
+            <Text wrap="truncate-end">{line === '' ? ' ' : line}</Text>
+          ))}
+        </Box>
+      )}
       {showInput && rows.length > 0 && (
         <Box flexDirection="column" borderStyle="single" borderDimColor paddingX={1}>
           <Input

@@ -435,3 +435,56 @@ export function plain(text: string): string {
     )
     .join('\n')
 }
+
+/** 답글 줄에 보일 한 줄 요약: 꾸밈 기호를 걷어 낸 글의 첫 줄(빈 줄 제외). */
+export function summaryOf(text: string): string {
+  for (const line of plain(text).split('\n')) {
+    const t = line.trim()
+    if (t !== '') return t.replace(/^•\s+/, '')
+  }
+  return ''
+}
+
+/**
+ * 상세 보기용 줄 접기. 띄어쓰기에서 끊고(그 폭보다 긴 낱말만 중간에서 자른다), 문단 사이 빈 줄은 하나만 남기며,
+ * 목록 항목(• - 1. 1))의 이어지는 줄은 글머리표 뒤에 맞춘다. 줄 수 제한은 없다(쪽 나눔은 그리는 쪽이 한다).
+ */
+export function wrapText(text: string, width: number): string[] {
+  const w = Math.max(6, width)
+  const out: string[] = []
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const para = raw.replace(/\s+$/, '')
+    if (para.trim() === '') {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('')
+      continue
+    }
+    const lead = /^(\s*(?:[•\-*]|\d+[.)])\s+|\s+)/.exec(para)?.[1] ?? ''
+    const hang = ' '.repeat(Math.min(cells(lead), Math.floor(w / 3)))
+    let line = ''
+    let used = 0
+    const flush = () => {
+      out.push(line.replace(/\s+$/, ''))
+      line = hang
+      used = cells(hang)
+    }
+    for (const word of para.split(/(?<= )/)) {
+      const cw = cells(word.replace(/ +$/, ''))
+      if (used > cells(hang) && used + cw > w) flush()
+      if (cw > w - used) {
+        // 그 폭보다 긴 낱말: 글자 단위로 자른다.
+        for (const ch of word) {
+          const c = (ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1
+          if (used + c > w) flush()
+          line += ch
+          used += c
+        }
+      } else {
+        line += word
+        used += cells(word)
+      }
+    }
+    out.push(line.replace(/\s+$/, ''))
+  }
+  while (out.length > 0 && out[out.length - 1] === '') out.pop()
+  return out.length > 0 ? out : ['']
+}

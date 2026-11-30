@@ -5,7 +5,7 @@
 
 import type { PtreeNode, PtreeReply } from '../../types'
 import { loadTree } from './store'
-import { readUi, uiOpen, uiAsked, uiCursor } from './session'
+import { readUi, uiOpen, uiAsked, uiDetailShow } from './session'
 import { replyAdd, replyAsked, focus } from './ops'
 import * as view from './view'
 
@@ -57,7 +57,8 @@ export async function sendWaiting($: Any): Promise<number> {
       text:
         `문제트리 패널에서 사용자가 답글 ${ids.length}개를 달았습니다. 각각에 답해 주세요. ` +
         '답마다 줄 맨 앞에 대괄호로 그 답글의 id를 붙이세요(예: [ab12.3] 답 내용). 그 밖의 글은 붙이지 마세요. ' +
-        '답은 좁은 패널에서 읽으니 짧게 쓰고, 내용이 여러 가지면 한 덩어리로 잇지 말고 줄을 바꿔 번호나 글머리표로 나누세요.\n\n' +
+        '답의 첫 줄은 그 답을 한눈에 알 수 있는 20자 안팎의 한 줄 요약으로 쓰고(트리에는 이 한 줄만 보입니다), ' +
+        '그 다음 줄부터 본문을 쓰세요. 본문은 좁은 패널에서 읽으니 한 덩어리로 잇지 말고 줄을 바꿔 번호나 글머리표로 나누세요.\n\n' +
         lines.join('\n'),
     }),
   ).catch(() => undefined)
@@ -104,14 +105,13 @@ export async function attachAnswers($: Any, answer: string): Promise<number> {
     settled.push(g.id)
     if (r.id !== undefined) {
       n++
-      // 새로 달린 답은 펼쳐서 보여 준다(접힌 한 줄이 아니라 문단·목록이 보이게).
-      opened.push(g.id, view.replyNodeId(g.id), r.id)
+      opened.push(view.replyNodeId(g.id))
       last = r.id
     }
   }
   await uiAsked($, [], settled)
   if (opened.length > 0) await uiOpen($, opened)
-  // 커서를 방금 달린 답으로 옮긴다: 커서가 놓인 답글이 가장 길게 보이고, 이어서 쓰는 답글은 그 답 밑에 달린다.
-  if (last !== undefined) await uiCursor($, last)
+  // 방금 달린 답을 입력칸 위 상세 보기에 펼치고 커서도 그 답으로 옮긴다(이어서 쓰는 답글은 그 답 밑에 달린다).
+  if (last !== undefined) await uiDetailShow($, last)
   return n
 }
