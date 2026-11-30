@@ -22,7 +22,7 @@ test('S1: session.start가 등록하는 표면 — 커맨드 1개·도구 7개·
   await start($)
   expect(store.commands.map(c => c.name)).toEqual(['ptree'])
   expect(store.commands[0].argumentHint).toBe(
-    '[add <제목> | resolve <id> | reopen <id> | focus <id> | rename <id> <제목> | rm <id> | move <id> [부모id] | note <id> <글> | link <경로> | unlink | list]',
+    '[add <제목> | resolve <id> | reopen <id> | focus <id> | rename <id> <제목> | rm <id> | move <id> [부모id] | note <id> <글> | link <경로> | unlink | list | settings]',
   )
   expect(store.tools.map(t => [t.name, t.isDeferred, (t.inputSchema.required ?? []).join(','), Object.keys(t.inputSchema.properties).join(',')])).toEqual([
     ['add_problem', false, 'title', 'title,parentId'],

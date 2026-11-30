@@ -7,7 +7,7 @@ import { TITLE_MAX } from './view'
 type Any = any
 
 export const ARGUMENT_HINT =
-  '[add <제목> | resolve <id> | reopen <id> | focus <id> | rename <id> <제목> | rm <id> | move <id> [부모id] | note <id> <글> | link <경로> | unlink | list]'
+  '[add <제목> | resolve <id> | reopen <id> | focus <id> | rename <id> <제목> | rm <id> | move <id> [부모id] | note <id> <글> | link <경로> | unlink | list | settings]'
 const OPENED = '문제트리 패널을 열었습니다.'
 
 /** "첫 낱말 나머지" 가르기. 나머지는 앞뒤 공백을 뗀다. */

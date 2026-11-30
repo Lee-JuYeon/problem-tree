@@ -100,7 +100,9 @@ Claude Code 세션 옆에 상주하는 **문제해결 노드트리** 패널. 긴
 
 패널은 두 자리에 뜬다: 터미널이 넓으면 오른쪽에 길게(`dock`), 좁으면 프롬프트 위에 작게(`inline`). 위 화면은 `dock`에서 다듬고 확인한 것이다. `inline`에서는 지금 이렇게만 한다: 높이를 강제하지 않고, 보여 줄 수 있는 줄 수(`props.scroll.bodyRows`)가 9줄 미만이면 답글 상자를 접고 트리만 그리며, 5줄 미만이면 위아래 남은 수(`↑ ↓`) 표시도 뺀다. **`inline`에서의 실제 모양(몇 줄이 보이는지, 답글 상자를 어디에 둘지, 펼친 스레드가 몇 줄까지 보여야 하는지)은 아직 실기기로 맞추지 않았다 — 반드시 구현·확인해야 할 남은 일이다.**
 
-## 4가지 상태
+## 패널의 표식
+
+노드의 4가지 상태:
 
 | 마커 | 상태 | 뜻 |
 |---|---|---|
@@ -111,11 +113,23 @@ Claude Code 세션 옆에 상주하는 **문제해결 노드트리** 패널. 긴
 
 진행중·완료의 `●`는 글자는 같아도 색·굵기·움직임으로 구분된다. 백그라운드 작업이 붙은 노드는 `◇→◈→◆`로 돈다. 멈춘 지 며칠인지는 목록(`list_problems`·`/ptree list`)의 `paused Nd`로 본다.
 
+그 밖의 표식:
+
+| 표식 | 뜻 |
+|---|---|
+| `▶️` | 커서가 마지막으로 놓인 줄 = 답글이 달릴 곳(작업 중인 노드에서는 반짝이는 표식을 두고 제목에 밑줄) |
+| `💬` | 답글 줄. 상세 보기에 펼친 답글은 이 표식이 깜빡이고 제목에 밑줄 |
+| `⌛ ⏳` | 답 대기: 아직 Claude의 답이 안 달린 내 답글(과 그것을 품은 노드). 보낸 뒤 10분만 돌고 그 뒤엔 멈춘 `⌛` |
+| `↑ 3` `↓ 12` | 패널에 다 못 그린 위·아래 줄 수 |
+
+색은 환경설정의 "색 구성"을 따른다(기본 주황 / 색각 보정 하늘색 / 흑백은 색 없이 굵기·밑줄).
+
 ## 쓰는 법
 
-- 패널 열기: `/ptree`
-- 커맨드: `/ptree add <제목>` · `resolve <id>` · `reopen <id>` · `focus <id>` · `rename <id> <제목>` · `rm <id>` · `move <id> [부모id]`(생략=루트로) · `note <id> <글>` · `link <경로>`(빈 root에서만: 다른 root의 트리를 같이 봄) · `unlink` · `list`
-- Claude 도구(턴 안에서 직접 호출 — 유일한 갱신 경로): `add_problem`(새 문제를 '계획만'으로 추가, focus는 안 뺏음. `parentId` 생략=루트, 하위 문제면 `parentId` 명시) · `move_problem`(잘못 붙은 노드를 다른 부모/루트로 옮김, 하위 노드 동행) · `focus_problem`(지금부터 이 노드 작업 선언 → 진행중) · `resolve_problem`(근거 있을 때 해결, 같이 풀린 건 `alsoResolves`) · `reopen_problem` · `rename_problem` · `list_problems`
+- 패널 열기: `/ptree` (탭 둘: 문제트리 · 환경설정). 환경설정 탭을 앞으로: `/ptree settings`
+- 패널 조작: 패널에 포커스(클릭 또는 `ctrl+x` 다음 `tab`) → `↑↓` 줄 이동 · 노드 줄 `Enter` 펼침/접힘 · 답글 줄 `Enter` 상세 보기(다음 쪽 → 닫힘) · 맨 아래 상자에 쓰고 `Enter` 답글 · `Esc` 프롬프트로
+- 커맨드: `/ptree add <제목>` · `resolve <id>` · `reopen <id>` · `focus <id>` · `rename <id> <제목>` · `rm <id>` · `move <id> [부모id]`(생략=루트로) · `note <id> <글>` · `link <경로>`(빈 root에서만: 다른 root의 트리를 같이 봄) · `unlink` · `list` · `settings`
+- Claude 도구(턴 안에서 직접 호출 — 노드의 유일한 갱신 경로. 문답은 패널에서): `add_problem`(새 문제를 '계획만'으로 추가, focus는 안 뺏음. `parentId` 생략=루트, 하위 문제면 `parentId` 명시) · `move_problem`(잘못 붙은 노드를 다른 부모/루트로 옮김, 하위 노드 동행) · `focus_problem`(지금부터 이 노드 작업 선언 → 진행중) · `resolve_problem`(근거 있을 때 해결, 같이 풀린 건 `alsoResolves`) · `reopen_problem` · `rename_problem` · `list_problems`
 
 ## 제목 규칙(철칙)
 
@@ -147,8 +161,10 @@ Claude Code 세션 옆에 상주하는 **문제해결 노드트리** 패널. 긴
 
 ```json
 {"hooks": {"Stop": [{"hooks": [{"type": "command", "timeout": 10,
-  "command": "python3 ~/.claude/skills/problem-tree/hooks/ptree-watch.py"}]}]}}
+  "command": "python3 <플러그인 폴더>/hooks/ptree-watch.py"}]}]}}
 ```
+
+`<플러그인 폴더>`는 이 저장소를 둔 곳이다(`claude plugin list`의 "Read from"). 폴더를 옮기면 이 경로도 같이 고친다.
 
 - **패널 생존:** 플러그인은 살아 있는 동안 매 턴 시작에 `diag:<세션id>`에 한 줄을 쓴다(박동). 직전 Stop 이후 박동이 없으면 그 턴에 바로 `systemMessage`로 경고한다(같은 세션 10분에 한 번, Stop은 막지 않음).
 - **폐지된 숨김 주석:** 응답이 변경(add/resolve/rename)이 담긴 `<!--PTREE …-->` 주석으로 **끝나면**(중간 인용은 무시) "반영 안 됐다, MCP 도구로 직접 반영하라"고 한 번 되돌려 보낸다(같은 주석은 1회, 빈 주석·주석 없음은 무시).
@@ -168,7 +184,7 @@ Claude Code 세션 옆에 상주하는 **문제해결 노드트리** 패널. 긴
 ## 진단 로그(불 꺼짐 추적용, 동작 무관)
 
 세션별 store 키 `diag:<sessionId>`에 최근 50건(session.start마다 가장 오래된 세션부터 최대 100키만 들여다보고, 7일 지난 것·세션 수 100 초과분을 지운다 — 전수 조회 안 함). 턴 시작 항목은 패널 감시 Stop 훅이 박동으로 읽는다. 항목: `at`(ms), `ev`(start=turn.start·complete=turn.complete·reset=세션교체·sstart=session.start·clobber=loadTree가 읽는 도중 patch가 끼어 캐시를 덮어씀), `turnId`·`agentId`, `before`/`after`(그 훅 전/후 `mainTurnId`, 없으면 생략), `match`(complete의 turnId==before), `ptr`(포인터 노드), `tasks`(백그라운드 작업 수), `note`(complete=reason, reset=`옛sid→새sid`, clobber=`seq a→b`).
-읽기: `python3 -c "import json;d=json.load(open('$HOME/.claude/plugins/store/problem-tree_skills-dir-a8b1b87c1491.json'));[print(k,len(v)) for k,v in d.items() if k.startswith('diag:')]"` — 한 세션 상세는 `print(json.dumps(d['diag:<sid>'],indent=1,ensure_ascii=False))`. 범인 후보: 메인 턴 중 `complete`에 `match:false`·에이전트 아닌데 다른 turnId, `reset`/`sstart`가 턴 중간에 찍힘, `clobber`.
+읽기: `python3 -c "import json;import glob,os;d=json.load(open(max(glob.glob(os.path.expanduser('~/.claude/plugins/store/problem-tree_*.json')),key=os.path.getsize)));[print(k,len(v)) for k,v in d.items() if k.startswith('diag:')]"` — 한 세션 상세는 `print(json.dumps(d['diag:<sid>'],indent=1,ensure_ascii=False))`. 범인 후보: 메인 턴 중 `complete`에 `match:false`·에이전트 아닌데 다른 turnId, `reset`/`sstart`가 턴 중간에 찍힘, `clobber`.
 
 ## 구조
 
@@ -188,6 +204,13 @@ hooks/ptree-watch.py   패널 감시 Stop 훅(선택, settings.json에 등록, �
 ```
 
 의존은 한 방향: register → tools/command/pane → thread → ops → store/session → view. store에 새 종류의 영구 키를 더할 때는 형제 store와의 병합 규칙(`adoptFile`)을 같이 정한다. 불변식은 `tests/guards.test.tsx`(행동: 렌더·타이머 쓰기 0, 이벤트별 쓰기 테이블, Stop 핸들러는 절대 안 막음)와 `tests/static_guard.py`(소스: store 쓰기는 store.ts에만, 세션 atom은 session.ts에만, 파일 쓰기·프로세스·네트워크 0, 훅 매처는 register.tsx에 리터럴)가 지킨다.
+
+## 개발하고 반영하기
+
+- **고친 코드는 저절로 반영되지 않는다.** 이 저장소를 `~/.claude/skills/` 밖에 두고 디렉터리 마켓으로 설치했다면(예: `~/Projects/…/Ptree`), 세션은 시작할 때와 `/reload-plugins`를 할 때만 코드를 다시 읽는다. 고친 뒤에는 **쓰는 세션마다 `/reload-plugins`**(또는 세션 다시 열기). `~/.claude/skills/problem-tree`에 두고 자동 로드로 쓸 때는 저장만 해도 떠 있는 모든 세션에 바로 반영된다 — 그때는 깨진 코드를 저장하면 전 세션의 패널이 같이 깨지니, 사본에서 고치고 테스트를 통과시킨 뒤 옮긴다.
+- 테스트 셋을 항상 같이 돌린다: `claude plugin test .`(모듈) · `python3 tests/hook_test.py`(Stop 훅) · `python3 tests/static_guard.py`(소스 불변식). `claude plugin validate .`는 타입 오류와 호스트가 읽은 훅·호출 목록을 보여 준다.
+- 새 화면을 시험할 때는 저장소를 고치지 말고 세션 전용 mod(`~/.claude/dev-mods/<세션id>/`)로 띄워 본다 — 그 세션에만 뜬다. 진짜 패널 위에 덧그리려면 `ui.render` 매처에 `plugin: 'problem-tree'`를 준다.
+- 플랫폼에서 확인된 한계(Claude Code 2.1.332, 터미널): 패널(Pane)은 좌우 화살표를 플러그인에 넘기지 않는다(↑↓·Tab은 엔진이 포커스 링 이동에 쓰고, Enter만 버튼 누름으로 온다) · 포커스된 버튼의 반전 강조는 끌 수 없다 · 패널을 직접 그려 키를 전부 받는 `Client`는 macOS 기본 터미널 + pty 래퍼 환경에서 키도 클릭도 받지 못했다 · 여러 조각을 이어 붙인 이모지(👨🏻‍💻 등)는 첫 조각만 그려진다 · 다른 플러그인이 여는 패널에 포커스를 얹는 것(`ui.open` 가로채기)은 안 된다.
 
 ## 설계 메모
 

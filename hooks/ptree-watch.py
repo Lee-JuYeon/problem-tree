@@ -3,7 +3,8 @@
 
 settings.json에 등록해 쓴다(플러그인이 내려가도 도는 유일한 자리):
   {"hooks": {"Stop": [{"hooks": [{"type": "command", "timeout": 10,
-     "command": "python3 ~/.claude/skills/problem-tree/hooks/ptree-watch.py"}]}]}}
+     "command": "python3 <플러그인 폴더>/hooks/ptree-watch.py"}]}]}}
+(<플러그인 폴더> = 이 저장소를 둔 곳. 폴더를 옮기면 settings.json의 이 경로도 같이 고친다.)
 
 하는 일 두 가지, 둘 다 "조용한 실패를 그 턴에 드러내기":
   1) 패널 생존 감시: 플러그인은 살아 있는 동안 매 턴 시작에 자기 store의 diag:<세션id>에 한 줄을
